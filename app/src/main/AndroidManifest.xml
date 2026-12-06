@@ -38,6 +38,22 @@
         </activity>
 
         <activity
+            android:name=".EditorActivity"
+            android:exported="true"
+            android:label="Convert &amp; Edit"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize">
+            <!-- Share a video or song from the gallery / file manager to edit or convert it -->
+            <intent-filter android:label="Convert &amp; edit">
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="video/*" />
+                <data android:mimeType="audio/*" />
+            </intent-filter>
+        </activity>
+
+        <activity
             android:name=".SettingsActivity"
             android:exported="false"
             android:label="Settings"

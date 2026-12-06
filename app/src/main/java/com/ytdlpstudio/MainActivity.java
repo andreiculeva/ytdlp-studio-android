@@ -104,6 +104,9 @@ public final class MainActivity extends Activity implements DownloadManager.List
         header.addView(titles, Ui.lp(0, Ui.WRAP, 1));
         Button settings = Ui.button(this, "⚙  Options", false);
         settings.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
+        Button editor = Ui.button(this, "✂  Edit", false);
+        editor.setOnClickListener(v -> startActivity(new Intent(this, EditorActivity.class)));
+        header.addView(editor, Ui.margins(Ui.lp(Ui.WRAP, Ui.WRAP), this, 0, 0, 6, 0));
         header.addView(settings);
         root.addView(header, Ui.lp(Ui.MATCH, Ui.WRAP));
 
@@ -454,6 +457,18 @@ public final class MainActivity extends Activity implements DownloadManager.List
         new AlertDialog.Builder(this).setTitle("Open").setItems(names, (d, w) -> view(outs.get(w))).show();
     }
 
+    private void editOutputs(Job j) {
+        ArrayList<String> uris = new ArrayList<>();
+        synchronized (j.outputs) {
+            for (String[] o : j.outputs) uris.add(o[1]);
+        }
+        if (uris.isEmpty()) {
+            toast("No saved file for this item");
+            return;
+        }
+        startActivity(new Intent(this, EditorActivity.class).putStringArrayListExtra(EditorActivity.EXTRA_URIS, uris));
+    }
+
     private void view(String[] out) {
         Intent i = new Intent(Intent.ACTION_VIEW);
         i.setDataAndType(Uri.parse(out[1]), out.length > 2 ? out[2] : "*/*");
@@ -517,6 +532,7 @@ public final class MainActivity extends Activity implements DownloadManager.List
         if (j.isDone()) {
             m.add(0, 1, 0, "Open");
             m.add(0, 2, 0, "Share");
+            m.add(0, 12, 0, "Convert / edit / trim…");
         }
         if (j.isActive()) {
             m.add(0, 3, 0, "Pause");
@@ -543,6 +559,7 @@ public final class MainActivity extends Activity implements DownloadManager.List
                 case 9: mgr.moveToTop(j); break;
                 case 10: j.opts = mgr.opts.copy(); mgr.save(); onChanged(); toast("Options applied — press Retry/Resume"); break;
                 case 11: mgr.remove(j); break;
+                case 12: editOutputs(j); break;
                 default: break;
             }
             return true;

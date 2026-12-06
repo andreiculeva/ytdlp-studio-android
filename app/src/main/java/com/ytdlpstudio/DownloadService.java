@@ -95,7 +95,7 @@ public final class DownloadService extends Service {
         @Override
         public void run() {
             DownloadManager m = DownloadManager.get(DownloadService.this);
-            if (!m.hasWork()) {
+            if (!m.hasWork() && !EditEngine.busy()) {
                 stopSelf();
                 return;
             }
@@ -121,6 +121,16 @@ public final class DownloadService extends Service {
             } else if (j.status == Job.St.QUEUED) queued++;
         }
         int p = active > 0 ? (int) (pct / active) : 0;
+        if (active == 0 && queued == 0 && EditEngine.busy()) {
+            int ep = (int) EditEngine.statusPct;
+            return builder(this, CH_PROGRESS)
+                    .setContentTitle("Converting with FFmpeg")
+                    .setContentText(EditEngine.status + " · " + ep + "%")
+                    .setOngoing(true)
+                    .setOnlyAlertOnce(true)
+                    .setProgress(100, ep, ep == 0)
+                    .build();
+        }
         String title = active <= 1 ? first : active + " downloads running";
         String text = String.format(Locale.US, "%d%%%s%s", p,
                 speed > 0 ? " · " + Fmt.size(speed) + "/s" : "",

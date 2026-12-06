@@ -7,6 +7,7 @@ public final class StudioApp extends Application {
     public void onCreate() {
         super.onCreate();
         DownloadService.channels(this);
+        Storage.deleteTree(new java.io.File(getNoBackupFilesDir(), "edit"));   // leftovers from a killed session
         DownloadManager.get(this);   // starts unpacking yt-dlp / Python / FFmpeg in the background
     }
 }

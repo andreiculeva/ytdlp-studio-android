@@ -16,6 +16,9 @@ Native Android version of the desktop yt-dlp Studio. yt-dlp, Python and FFmpeg r
 - **Choose any folder** (internal storage or SD card). Default: `Download/yt-dlp Studio`
 - **Only the final file is kept** — partial files, separate streams and temp files are deleted automatically
 - In-app yt-dlp updater
+- **✂ Convert & Edit**: convert local files (MP4 → MP3, MKV → MP4, video → GIF…), trim, cut out a section,
+  lossless fast cut, fades, volume, loudness normalisation, speed, resize, rotate, frame rate, mute,
+  tags and cover art — also from the gallery's Share menu or a finished download's ⋯ menu
 
 ## Building the APK
 
