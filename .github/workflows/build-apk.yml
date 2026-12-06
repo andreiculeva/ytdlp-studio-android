@@ -1,0 +1,51 @@
+name: Build APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build release APKs
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease
+
+      - name: Collect APKs
+        run: |
+          mkdir dist
+          for f in app/build/outputs/apk/release/*.apk; do
+            n=$(basename "$f" | sed 's/^app-/yt-dlp-Studio-/; s/-release//')
+            cp "$f" "dist/$n"
+          done
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yt-dlp-Studio-apks
+          path: dist/*.apk
+
+      - name: Publish as a GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="build-${{ github.run_number }}"
+          gh release create "$TAG" dist/*.apk --title "yt-dlp Studio (build ${{ github.run_number }})" \
+            --notes "Install **yt-dlp-Studio-arm64-v8a.apk** on almost any modern phone. Use the universal APK if unsure."
