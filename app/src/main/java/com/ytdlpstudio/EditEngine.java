@@ -616,6 +616,52 @@ final class EditEngine {
         }
     }
 
+    /** Runs FFmpeg quietly and returns what it wrote to stdout (images, raw data). */
+    static byte[] capture(Context c, List<String> args) throws Exception {
+        List<String> cmd = new ArrayList<>();
+        cmd.add(ffmpeg(c).getAbsolutePath());
+        cmd.add("-v");
+        cmd.add("quiet");
+        cmd.addAll(args);
+        ProcessBuilder b = pb(c, cmd);
+        b.redirectErrorStream(false);
+        Process p = b.start();
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        try (java.io.InputStream in = p.getInputStream()) {
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+        }
+        p.waitFor();
+        return out.toByteArray();
+    }
+
+    /** Waveform peaks (0..1), drawn by FFmpeg at full resolution then read column by column. */
+    static float[] peaks(Context c, String path, int width) throws Exception {
+        int h = 100;
+        byte[] d = capture(c, Arrays.asList("-i", path, "-filter_complex",
+                "[0:a:0]aformat=channel_layouts=mono,showwavespic=s=" + width + "x" + h + ":colors=white",
+                "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"));
+        if (d.length < width * h) return new float[0];
+        float[] p = new float[width];
+        float top = 0;
+        int mid = h / 2;
+        for (int x = 0; x < width; x++) {
+            int best = 0;
+            for (int y = 0; y < h; y++) if ((d[y * width + x] & 0xFF) > 40) best = Math.max(best, Math.abs(y - mid));
+            p[x] = best / (float) mid;
+            top = Math.max(top, p[x]);
+        }
+        if (top > 0) for (int x = 0; x < width; x++) p[x] = (float) Math.min(1.0, Math.pow(p[x] / top, 0.7));
+        return p;
+    }
+
+    /** One video frame as PNG bytes (scaled to the given height). */
+    static byte[] frame(Context c, String path, double t, int height) throws Exception {
+        return capture(c, Arrays.asList("-ss", ff(Math.max(0, t)), "-i", path, "-frames:v", "1",
+                "-vf", "scale=-2:" + height, "-f", "image2pipe", "-vcodec", "png", "-"));
+    }
+
     static void cancel(Object tag) {
         Process p = RUNNING.get(tag);
         if (p != null) p.destroy();
