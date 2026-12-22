@@ -14,6 +14,7 @@ def adb(*a, binary=False, timeout=90):
 
 def shot(name):
     global n
+    time.sleep(1)
     n += 1
     with open(f"shots/{n:02d}_{name}.png", "wb") as f:
         f.write(adb("exec-out", "screencap", "-p", binary=True))
@@ -152,33 +153,19 @@ if dots:
     time.sleep(1.5)
 check("menu offers sign-in", tap(r"^Sign in to herokuapp"))
 check("practice login page shows", find(r"^Login Page$", 40))
-boxes = [b for t, b, c in nodes() if c.endswith("EditText")]
-for b, word in zip(boxes, ("tomsmith", "SuperSecretPassword\\!")):
-    adb("shell", "input", "tap", str((b[0] + b[2]) // 2), str((b[1] + b[3]) // 2))
-    time.sleep(1)
-    adb("shell", "input", "text", word)
+for k, word in enumerate(("tomsmith", "SuperSecretPassword\\!")):
+    boxes = [b for t, b, c in nodes() if c.endswith("EditText")]     # look again: the keyboard moves the page
+    if len(boxes) > k:
+        b = boxes[k]
+        adb("shell", "input", "tap", str((b[0] + b[2]) // 2), str((b[1] + b[3]) // 2))
+        time.sleep(2)
+        adb("shell", "input", "text", word)
+        time.sleep(1)
 adb("shell", "input", "keyevent", "66")
 check("signed in on the site", find(r"Secure Area", 25))
 shot("practice_signed_in")
 tap(r"^I'm signed in$")
 check("app confirms sign-in", find(r"1 active|How to fix", 20))
-
-# ── do the big sites' login pages load inside the app?
-for site in ("Facebook", "X (Twitter)", "TikTok", "YouTube", "Reddit", "Vimeo", "Twitch"):
-    tap(r"^⚙  Options$|Options$", 5)
-    for _ in range(25):
-        if find(r"Sign in to a website", 0):
-            break
-        swipe_up()
-    tap(r"Sign in to a website")
-    if tap("^" + re.escape(site) + "$", 5):
-        time.sleep(14)
-        shot("login_" + re.sub(r"\W", "", site))
-        t = [t for t, _, _ in nodes() if t.strip()]
-        print("LOGINPAGE", site, "| didn't load" if any("didn't load" in x for x in t) else "| ok", t[:22], flush=True)
-    adb("shell", "am", "force-stop", PKG)
-    adb("shell", "am", "start", "-n", f"{PKG}/.MainActivity")
-    time.sleep(4)
 
 # ── download a real video, then crop it
 share("https://www.w3schools.com/html/mov_bbb.mp4")

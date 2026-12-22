@@ -16,6 +16,10 @@ Native Android version of the desktop yt-dlp Studio. yt-dlp, Python and FFmpeg r
 - **Choose any folder** (internal storage or SD card). Default: `Download/yt-dlp Studio`
 - **Only the final file is kept** — partial files, separate streams and temp files are deleted automatically
 - In-app yt-dlp updater
+- **Failed downloads explain themselves** and offer the fix: sign in, enter a video password, update yt-dlp, change folder…
+- **Sign in to websites** (Instagram, Facebook, X, TikTok, YouTube, Reddit and others) on their own login page inside the app,
+  or import a cookies.txt. Manage saved logins in Options → Website logins
+- **Crop videos** to 9:16, 1:1, 4:5, 16:9, a custom shape or an exact pixel size, with a live preview
 - **✂ Convert & Edit**: convert local files (MP4 → MP3, MKV → MP4, video → GIF…), trim, cut out a section,
   lossless fast cut, fades, volume, loudness normalisation, speed, resize, rotate, frame rate, mute,
   tags and cover art — also from the gallery's Share menu or a finished download's ⋯ menu
@@ -31,6 +35,10 @@ Native Android version of the desktop yt-dlp Studio. yt-dlp, Python and FFmpeg r
 1. Install Android Studio, then **File → Open** this folder and let it sync.
 2. **Build → Build App Bundle(s) / APK(s) → Build APK(s)**.
 3. APKs are in `app/build/outputs/apk/release/` (or `debug/`).
+
+## Testing
+Push to the `ui-test` branch (or run "Test on emulator" by hand) and GitHub drives the app on an Android 14 emulator.
+Screenshots land on the `ui-test-results` branch.
 
 ## Installing on the phone
 Copy the APK to the phone, open it and allow "Install unknown apps" for your file manager/browser when asked.

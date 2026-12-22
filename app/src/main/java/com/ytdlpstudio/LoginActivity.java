@@ -26,7 +26,7 @@ import android.widget.Toast;
 
 /**
  * Opens a website's own sign-in page. Once the person is signed in, the session cookies are saved for yt-dlp.
- * The app never sees or stores the password.
+ * Only cookies are kept; the password is typed into the site's own page and never stored.
  */
 public final class LoginActivity extends Activity {
     static final String EXTRA_SITE = "site", EXTRA_IMPORT = "import", EXTRA_URL = "url";
@@ -210,7 +210,7 @@ public final class LoginActivity extends Activity {
             hint.setTextColor(Ui.GREEN);
             done.setText("Save login");
         } else {
-            hint.setText("Sign in on the page above, with your username and password. The app never sees the password. "
+            hint.setText("Sign in on the page above, with your username and password. The app never saves your password. "
                     + "Sites can limit accounts used for downloading, so consider a second account.");
             hint.setTextColor(Ui.MUTED);
             done.setText("I'm signed in");
