@@ -112,9 +112,9 @@ check("no preview trouble", not find(r"preview had a problem|couldn't be played|
 
 tap(r"^Go to start$")
 adb("shell", "input", "swipe", str(int(mid + 150)), str(int(main_y)), str(int(mid + 150 - 62 * D * .9)), str(int(main_y)), "900")
-time.sleep(1)
-touch(mid, main_y)
-check("tap selects the clip", find(r"^Speed$", 5) and find(r"^Reverse$", 1) or find(r"^Mirror$", 1))
+time.sleep(2)
+tap(r"^Edit$")
+check("clip selected", find(r"^Done with this item$", 5) and find(r"^Speed$", 2))
 shot("clip_selected")
 tap(r"^Split$")
 time.sleep(1)
@@ -293,21 +293,21 @@ S = 1000000
 
 
 def clip(f, w, h, a, b, **k):
-    return dict(id=k.pop("id", f), path=f"{P}/{f}", name=f, image=False, hasAudio=k.pop("hasAudio", True), w=w, h=h, srcDur=k.pop("src", 4 * S), **{"in": int(a * S), "out": int(b * S)}, **k)
+    return dict(id=k.pop("id", f), path=f"/data/user/0/{PKG}/no_backup/projects/full/media/{f}", name=f, image=False, hasAudio=k.pop("hasAudio", True), w=w, h=h, srcDur=k.pop("src", 4 * S), **{"in": int(a * S), "out": int(b * S)}, **k)
 
 
 full = dict(id="full", name="Everything", updated=1, ratioW=16, ratioH=9, blurBack=False, backColor=-16777216, clips=[
-    clip("red.mp4", 1280, 720, 0, 3, trans="fade", transLen=S),                                   # 0..3
+    clip("red.mp4", 1280, 720, 0, 3, trans="fade", transLen=int(.9 * S)),                                   # 0..3
     clip("green.mp4", 1280, 720, 0, 4, speed=2.0, trans="left", transLen=S // 2),                  # 2..4
     clip("blue.mp4", 720, 1280, 1, 3),                                                              # 3.5..5.5, black bars left and right
     clip("turned.mp4", 640, 360, 0, 2, src=3 * S, hasAudio=False),                                  # 5.5..7.5
     clip("red.mp4", 1280, 720, 0, 2, id="mono", filter="mono", vol=0),                              # 7.5..9.5
-    dict(id="pic", path=f"{P}/pic.png", name="pic", image=True, hasAudio=False, w=800, h=600, srcDur=600 * S, **{"in": 0}, out=2 * S, fill=True),   # 9.5..11.5
+    dict(id="pic", path=f"/data/user/0/{PKG}/no_backup/projects/full/media/pic.png", name="pic", image=True, hasAudio=False, w=800, h=600, srcDur=600 * S, **{"in": 0}, out=2 * S, fill=True),   # 9.5..11.5
 ], layers=[
     dict(id="sq", kind="shape", shape="rect", start=int(.2 * S), len=S, x=-.35, y=-.35, color=-1, scale=1.0),
-    dict(id="pip", kind="video", path=f"{P}/pattern.mp4", start=int(7.5 * S), len=2 * S, srcDur=8 * S, w=1920, h=1080, x=.3, y=.3, scale=.6, **{"in": S}),
-    dict(id="txt", kind="text", text="Everything", start=int(9.6 * S), len=int(1.8 * S), color=-1, animIn="pop"),
-], sounds=[dict(id="song", path=f"{P}/song.mp3", name="Song", start=int(7.5 * S), srcDur=20 * S, **{"in": 0}, out=4 * S, vol=.8)])
+    dict(id="pip", kind="video", path=f"/data/user/0/{PKG}/no_backup/projects/full/media/pattern.mp4", start=int(7.6 * S), len=2 * S, srcDur=8 * S, w=1920, h=1080, x=.3, y=.3, scale=.6, **{"in": S}),
+    dict(id="txt", kind="text", text="Everything", start=int(9.7 * S), len=int(1.8 * S), color=-1, animIn="pop"),
+], sounds=[dict(id="song", path=f"/data/user/0/{PKG}/no_backup/projects/full/media/song.mp3", name="Song", start=int(7.6 * S), srcDur=20 * S, **{"in": 0}, out=4 * S, vol=.8)])
 open("full.json", "w").write(json.dumps(full))
 push("full.json", f"{BASE}/no_backup/projects/full/project.json")
 
@@ -322,19 +322,19 @@ def prefs(**k):
 adb("shell", "am", "force-stop", PKG)
 prefs(format="mp4", size=720, fps=30, quality=1)
 studio(project="full")
-check("saved project opens", find(r"^0:11\.5$", 20))
+check("saved project opens", find(r"^0:11\.6$", 20))
 time.sleep(3)
 shot("full_project")
 tap(r"^Export$")
 f = export()
 r = probe(f)
-check("720p export", (r.get("w"), r.get("h")) == (1280, 720) and abs(r["dur"] - 11.5) < .15)
+check("720p export", (r.get("w"), r.get("h")) == (1280, 720) and abs(r["dur"] - 11.6) < .15)
 if f:
     ff("-i", f, "-vf", "fps=2,scale=240:-1,tile=8x3", "-frames:v", "1", "shots/zz_full_strip.png")
     RED, GREEN, BLUE = (192, 32, 32), (32, 160, 64), (32, 64, 192)
-    for name, t, x, y, want in [("red first", 1.5, .5, .5, RED), ("white shape", .7, .15, .15, (255, 255, 255)), ("half way through the fade", 2.5, .5, .5, (112, 96, 48)), ("green, twice as fast", 3.2, .5, .5, GREEN),
+    for name, t, x, y, want in [("red first", 1.5, .5, .5, RED), ("white shape", .7, .15, .15, (255, 255, 255)), ("half way through the fade", 2.55, .5, .5, (112, 96, 48)), ("green, twice as fast", 3.2, .5, .5, GREEN),
                                 ("blue portrait in the middle", 4.7, .5, .5, BLUE), ("black at its sides", 4.7, .1, .5, (0, 0, 0)), ("turned video: left", 6.5, .2, .5, (255, 255, 0)), ("turned video: right", 6.5, .8, .5, (128, 0, 128)),
-                                ("mono filter", 8.5, .3, .3, (75, 75, 75)), ("picture fills", 10.0, .1, .1, (255, 165, 0))]:
+                                ("mono filter", 8.6, .3, .3, (75, 75, 75)), ("picture fills", 10.0, .1, .1, (255, 165, 0))]:
         p = pixel(f, t, x, y)
         check(f"colour: {name} {p}", near(p, want))
     for name, t, want in [("first clip", .5, 440), ("sped-up clip keeps its pitch", 3.0, 660), ("third clip", 4.3, 880), ("silent clip", 6.2, 0), ("music under a muted clip", 8.5, 1000)]:
@@ -344,18 +344,18 @@ for fmt, want in (("hevc", "hevc"), ("webm", "vp9"), ("gif", "gif"), ("mkv", "h2
     adb("shell", "am", "force-stop", PKG)
     prefs(format=fmt, size=480, fps=24, quality=0)
     studio(project="full")
-    find(r"^0:11\.5$", 20)
+    find(r"^0:11\.6$", 20)
     tap(r"^Export$")
     r = probe(export())
-    check(f"export as {fmt}", r.get("v") == want and abs(r.get("dur", 0) - 11.5) < .4)
+    check(f"export as {fmt}", r.get("v") == want and abs(r.get("dur", 0) - 11.6) < .4)
 for fmt, want in (("mp3", "mp3"), ("wav", "pcm_s16le")):
     adb("shell", "am", "force-stop", PKG)
     prefs(format=fmt, size=480, fps=24, quality=0)
     studio(project="full")
-    find(r"^0:11\.5$", 20)
+    find(r"^0:11\.6$", 20)
     tap(r"^Export$")
     r = probe(export())
-    check(f"export as {fmt}", r.get("a") == want and abs(r.get("dur", 0) - 11.5) < .2)
+    check(f"export as {fmt}", r.get("a") == want and abs(r.get("dur", 0) - 11.6) < .2)
 
 # ───────────────────────────────────────────── the harder tools
 studio("old.avi")
@@ -398,7 +398,7 @@ shot("tablet_projects")
 studio(project="full")
 time.sleep(4)
 shot("tablet_editor")
-check("tablet: controls stay visible", find(r"^Brightness$", 5) and find(r"^Canvas$", 1))
+check("tablet: controls stay visible", find(r"^Filters$", 5) and find(r"^Canvas$", 1))
 adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
 adb("shell", "settings", "put", "system", "user_rotation", "1")
 time.sleep(4)
