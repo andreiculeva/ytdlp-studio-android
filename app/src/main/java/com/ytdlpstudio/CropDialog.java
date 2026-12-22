@@ -1,13 +1,14 @@
 package com.ytdlpstudio;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.Dialog;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.text.InputType;
 import android.view.Gravity;
-import android.widget.Button;
+import android.view.View;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
@@ -42,7 +43,7 @@ final class CropDialog {
     private static final Object[][] SHAPES = {
             {"Free", 0.0}, {"9:16", 9 / 16.0}, {"1:1", 1.0}, {"4:5", 4 / 5.0}, {"16:9", 16 / 9.0}, {"4:3", 4 / 3.0},
             {"3:4", 3 / 4.0}, {"21:9", 21 / 9.0}};
-    private static final String[] USES = {"Any shape", "TikTok, Reels, Shorts, Stories", "Square post", "Instagram portrait post", "YouTube, TV",
+    private static final String[] USES = {"Any shape", "TikTok, Reels, Shorts and Stories", "Square post", "Instagram portrait post", "YouTube and TV",
             "Classic TV", "Portrait photo", "Cinema"};
 
     private final Activity a;
@@ -50,7 +51,7 @@ final class CropDialog {
     private final Dialog dlg;
     private final CropView view;
     private final TextView info, use;
-    private final Button[] chips = new Button[SHAPES.length + 1];
+    private final Shape[] chips = new Shape[SHAPES.length + 1];
     private final ExecutorService grabber = Executors.newSingleThreadExecutor();
     private volatile int want;
     private int W, H, outW, outH;
@@ -70,16 +71,19 @@ final class CropDialog {
         root.setBackgroundColor(Ui.BG);
 
         LinearLayout top = Ui.row(a);
-        top.setBackgroundColor(Ui.PANEL);
-        top.setPadding(dp(10), dp(10), dp(10), dp(10));
-        Button cancel = Ui.button(a, "Cancel", false);
+        top.setPadding(dp(6), dp(6), dp(14), dp(6));
+        View cancel = Ui.iconButton(a, R.drawable.ic_x, "Cancel");
         cancel.setOnClickListener(v -> dlg.dismiss());
-        TextView title = Ui.text(a, "Crop", 18, Ui.FG, true);
-        title.setGravity(Gravity.CENTER);
-        Button ok = Ui.button(a, "Done", true);
         top.addView(cancel);
-        top.addView(title, Ui.lp(0, Ui.WRAP, 1));
-        top.addView(ok);
+        LinearLayout tc = Ui.column(a);
+        info = Ui.text(a, "", 17, Ui.FG, true);
+        use = Ui.text(a, "", 13, Ui.MUTED, false);
+        use.setPadding(0, dp(3), 0, 0);
+        tc.addView(info);
+        tc.addView(use);
+        top.addView(tc, Ui.margins(Ui.lp(0, Ui.WRAP, 1), a, 4, 0, 8, 0));
+        Btn ok = new Btn(a, "Done", 0, Btn.PRIMARY).small();
+        top.addView(ok, Ui.lp(Ui.WRAP, dp(40)));
         root.addView(top);
 
         view = new CropView(a, true);
@@ -87,47 +91,34 @@ final class CropDialog {
         root.addView(view, Ui.lp(Ui.MATCH, 0, 1));
 
         LinearLayout bottom = Ui.column(a);
-        bottom.setBackgroundColor(Ui.PANEL);
-        bottom.setPadding(dp(14), dp(12), dp(14), dp(14));
-        LinearLayout ir = Ui.row(a);
-        LinearLayout ic = Ui.column(a);
-        info = Ui.text(a, "", 16, Ui.FG, true);
-        use = Ui.text(a, "", 12.5f, Ui.MUTED, false);
-        ic.addView(info);
-        ic.addView(use);
-        ir.addView(ic, Ui.lp(0, Ui.WRAP, 1));
-        Button reset = Ui.button(a, "Remove crop", false);
-        reset.setOnClickListener(v -> {
-            dlg.dismiss();
-            done.onCrop(null);
-        });
-        ir.addView(reset);
-        bottom.addView(ir);
-
+        bottom.setPadding(0, dp(8), 0, dp(14));
         LinearLayout row = Ui.row(a);
-        for (int i = 0; i < SHAPES.length; i++) {
+        row.setPadding(dp(14), 0, dp(14), 0);
+        for (int i = 0; i < chips.length; i++) {
             int n = i;
-            chips[i] = Ui.chip(a, (String) SHAPES[i][0], false);
-            chips[i].setOnClickListener(v -> pick(n));
-            row.addView(chips[i], Ui.margins(Ui.lp(Ui.WRAP, Ui.WRAP), a, 0, 0, 6, 0));
+            boolean own = i == SHAPES.length;
+            chips[i] = new Shape(a, own ? "Custom" : (String) SHAPES[i][0], own ? -1 : (Double) SHAPES[i][1]);
+            chips[i].setOnClickListener(v -> {
+                Ui.tick(v);
+                if (own) custom();
+                else pick(n);
+            });
+            row.addView(chips[i], Ui.margins(Ui.lp(dp(66), dp(76)), a, 0, 0, 6, 0));
         }
-        chips[SHAPES.length] = Ui.chip(a, "Custom…", false);
-        chips[SHAPES.length].setOnClickListener(v -> custom());
-        row.addView(chips[SHAPES.length]);
         HorizontalScrollView hs = new HorizontalScrollView(a);
         hs.setHorizontalScrollBarEnabled(false);
         hs.addView(row);
-        bottom.addView(hs, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), a, 0, 12, 0, 0));
+        bottom.addView(hs);
 
         double dur = m.duration == null ? 0 : m.duration;
         if (dur > 0.5) {
-            TextView l = Ui.text(a, "Slide to check other moments of the video", 12.5f, Ui.MUTED, false);
-            bottom.addView(l, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), a, 0, 12, 0, 0));
-            SeekBar sb = new SeekBar(a);
+            LinearLayout sr = Ui.row(a);
+            sr.setPadding(dp(20), 0, dp(6), 0);
+            sr.addView(Ui.icon(a, R.drawable.ic_film, Ui.MUTED, 20));
+            SeekBar sb = Ui.seek(a);
+            sb.setContentDescription("Check other moments of the video");
             sb.setMax(1000);
             sb.setProgress((int) (at / dur * 1000));
-            sb.setProgressTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
-            sb.setThumbTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT_HI));
             sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
                 @Override
                 public void onProgressChanged(SeekBar s, int p, boolean user) {
@@ -142,7 +133,16 @@ final class CropDialog {
                 public void onStopTrackingTouch(SeekBar s) {
                 }
             });
-            bottom.addView(sb, Ui.lp(Ui.MATCH, dp(36)));
+            sr.addView(sb, Ui.lp(0, dp(40), 1));
+            bottom.addView(sr, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), a, 0, 8, 0, 0));
+        }
+        if (start != null) {
+            Btn reset = new Btn(a, "Remove crop", R.drawable.ic_undo_2, Btn.TONAL);
+            reset.setOnClickListener(v -> {
+                dlg.dismiss();
+                done.onCrop(null);
+            });
+            bottom.addView(reset, Ui.margins(Ui.lp(Ui.MATCH, dp(46)), a, 20, 8, 20, 0));
         }
         root.addView(bottom);
 
@@ -178,26 +178,24 @@ final class CropDialog {
 
     private void update() {
         int w = outW > 0 ? outW : CropMath.px(W, view.rect[2]), h = outH > 0 ? outH : CropMath.px(H, view.rect[3]);
-        info.setText(w + " × " + h + (outW > 0 ? "" : "  ·  " + shape));
+        info.setText(w + " × " + h);
         String u = "Exact size, scaled to fit";
         boolean known = false;
         for (int i = 0; i < SHAPES.length; i++) {
             boolean sel = outW == 0 && shape.equals(SHAPES[i][0]);
-            Ui.styleChip(a, chips[i], sel);
+            chips[i].setSelected(sel);
             if (sel) {
                 u = USES[i];
                 known = true;
             }
         }
         if (!known && outW == 0) u = "Your own shape";
-        Ui.styleChip(a, chips[SHAPES.length], !known);
+        chips[SHAPES.length].setSelected(!known);
         use.setText(u);
     }
 
     private void custom() {
-        LinearLayout box = Ui.column(a);
-        box.setPadding(dp(22), dp(8), dp(22), 0);
-        box.addView(Ui.text(a, "Type a shape like 2 : 3, or an exact size in pixels like 1080 : 1350.", 13.5f, Ui.MUTED, false));
+        Sheet s = new Sheet(a).title("Custom shape or size").message("Type a shape like 2 : 3, or an exact size in pixels like 1080 : 1350.");
         LinearLayout r = Ui.row(a);
         EditText ew = Ui.edit(a, "Width", false), eh = Ui.edit(a, "Height", false);
         for (EditText e : new EditText[]{ew, eh}) {
@@ -208,10 +206,8 @@ final class CropDialog {
         TextView c = Ui.text(a, "  :  ", 18, Ui.FG, true);
         r.addView(c);
         r.addView(eh, Ui.lp(0, Ui.WRAP, 1));
-        box.addView(r, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), a, 0, 12, 0, 0));
-        AlertDialog d = new AlertDialog.Builder(a).setTitle("Custom shape or size").setView(box)
-                .setPositiveButton("Apply", null).setNegativeButton("Cancel", null).show();
-        d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+        s.add(r);
+        s.button("Apply", 0, Btn.PRIMARY, null).setOnClickListener(v -> {
             double w = EditEngine.num(ew.getText().toString(), 0), h = EditEngine.num(eh.getText().toString(), 0);
             if (w <= 0 || h <= 0 || w / h > 20 || h / w > 20) {
                 eh.setError("Enter two numbers that make a sensible shape");
@@ -226,8 +222,9 @@ final class CropDialog {
             outH = pixels ? 2 * (int) Math.round(h / 2) : 0;
             shape = EditEngine.g(w) + ":" + EditEngine.g(h);
             view.setRatio(pixels ? outW / (double) outH : w / h);
-            d.dismiss();
+            s.close();
         });
+        s.show();
     }
 
     /** Loads a still frame; while dragging the slider only the newest request is decoded. */
@@ -244,5 +241,46 @@ final class CropDialog {
                 // the crop still works without a picture behind it
             }
         });
+    }
+
+    /** A choice drawn as the shape it gives. */
+    private static final class Shape extends LinearLayout {
+        private final TextView label;
+        private final View pic;
+        private boolean on;
+
+        Shape(Activity a, String name, double ratio) {
+            super(a);
+            setOrientation(VERTICAL);
+            setGravity(Gravity.CENTER);
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            pic = new View(a) {
+                @Override
+                protected void onDraw(Canvas c) {
+                    float box = Ui.dp(a, 28), w = ratio >= 1 ? box : ratio > 0 ? (float) (box * ratio) : box * .9f, h = ratio > 1 ? (float) (box / ratio) : ratio > 0 ? box : box * .9f;
+                    float l = (getWidth() - w) / 2, t = (getHeight() - h) / 2;
+                    p.setColor(on ? Ui.ACCENT : Ui.MUTED);
+                    p.setStyle(Paint.Style.STROKE);
+                    p.setStrokeWidth(Ui.dp(a, 1.8f));
+                    if (ratio <= 0) p.setPathEffect(new android.graphics.DashPathEffect(new float[]{Ui.dp(a, ratio < 0 ? 2 : 5), Ui.dp(a, 3)}, 0));
+                    c.drawRoundRect(l, t, l + w, t + h, Ui.dp(a, 3), Ui.dp(a, 3), p);
+                }
+            };
+            addView(pic, Ui.lp(Ui.dp(a, 36), Ui.dp(a, 34)));
+            label = Ui.text(a, name, 13, Ui.MUTED, true);
+            label.setPadding(0, Ui.dp(a, 6), 0, 0);
+            addView(label);
+            Ui.press(this);
+            setSelected(false);
+        }
+
+        @Override
+        public void setSelected(boolean s) {
+            super.setSelected(s);
+            on = s;
+            setBackground(Ui.ripple(getContext(), s ? Ui.RAISED : 0, 12));
+            label.setTextColor(s ? Ui.FG : Ui.MUTED);
+            pic.invalidate();
+        }
     }
 }

@@ -28,7 +28,9 @@ final class TimelineView extends View {
     private float[] peaks;
     boolean hasVideo, hasAudio;
     private String drag;
-    private String message = "Select a file to see its timeline";
+    private float grab;
+    private final Paint picture = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private String message = "";
 
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -39,7 +41,9 @@ final class TimelineView extends View {
     TimelineView(Context c) {
         super(c);
         text.setColor(Ui.DIM);
-        text.setTextSize(Ui.dp(c, 10));
+        text.setTextSize(Ui.dp(c, 11));
+        text.setTypeface(Ui.text(c, "", 14, 0, true).getTypeface());
+        text.setFontFeatureSettings("tnum");
         line.setStrokeCap(Paint.Cap.ROUND);
     }
 
@@ -92,7 +96,7 @@ final class TimelineView extends View {
     }
 
     private float pad() {
-        return Ui.dp(getContext(), 12);
+        return Ui.dp(getContext(), 26);
     }
 
     private float xOf(double t) {
@@ -107,134 +111,159 @@ final class TimelineView extends View {
 
     @Override
     protected void onMeasure(int wSpec, int hSpec) {
-        int h = Ui.dp(getContext(), hasVideo || dur == 0 ? 138 : 96);
+        int h = Ui.dp(getContext(), 112);
         setMeasuredDimension(MeasureSpec.getSize(wSpec), h);
+    }
+
+    private float top() {
+        return Ui.dp(getContext(), 26);
     }
 
     @Override
     protected void onDraw(Canvas c) {
-        Context ctx = getContext();
-        float W = getWidth(), H = getHeight(), d = Ui.dp(ctx, 1);
-        fill.setColor(Ui.ENTRY);
-        r.set(0, 0, W, H);
-        c.drawRoundRect(r, 12 * d, 12 * d, fill);
+        float W = getWidth(), H = getHeight(), d = Ui.dp(getContext(), 1), l = pad(), R = W - pad(), y0 = top(), y1 = H - 6 * d;
+        text.setTextAlign(Paint.Align.CENTER);
+        text.setColor(Ui.DIM);
+        fill.setShader(null);
+        r.set(l, y0, R, y1);
+        path.reset();
+        path.addRoundRect(r, 6 * d, 6 * d, Path.Direction.CW);
+        fill.setColor(Ui.BLACK);
+        c.drawPath(path, fill);
         if (dur <= 0) {
-            text.setTextAlign(Paint.Align.CENTER);
-            text.setColor(Ui.DIM);
-            c.drawText(message, W / 2, H / 2, text);
+            c.drawText(message, W / 2, (y0 + y1) / 2 + 4 * d, text);
             return;
         }
-        float top = 18 * d;
-        // ruler
-        text.setTextAlign(Paint.Align.LEFT);
-        text.setColor(Ui.DIM);
-        double[] steps = {0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200};
-        double step = 7200;
-        for (double s : steps) if ((W - 2 * pad()) / Math.max(1, dur / s) >= 64 * d) {
-            step = s;
-            break;
+        // times above the strip, hidden while a handle shows its own time
+        if (drag == null) {
+            double[] steps = {0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200};
+            double step = 7200;
+            for (double s : steps) if ((R - l) / Math.max(1, dur / s) >= 58 * d) {
+                step = s;
+                break;
+            }
+            for (double t = 0; t <= dur + 1e-6; t += step) c.drawText(label(t, step < 1), xOf(t), 13 * d, text);
         }
-        line.setColor(Ui.DIM);
-        line.setStrokeWidth(d);
-        for (double t = 0; t <= dur + 1e-6; t += step) {
-            float x = xOf(t);
-            c.drawLine(x, top - 5 * d, x, top, line);
-            String lbl = EditEngine.hms(t);
-            if (step >= 1 && lbl.contains(".")) lbl = lbl.substring(0, lbl.indexOf('.'));
-            if (x + 36 * d < W) c.drawText(lbl, x + 3 * d, 11 * d, text);
-        }
-        float y = top + 2 * d;
+
+        c.save();
+        c.clipPath(path);
         if (hasVideo) {
-            float th = 48 * d;
-            fill.setColor(0xFF05070B);
-            c.drawRect(pad(), y, W - pad(), y + th, fill);
-            c.save();
-            c.clipRect(pad(), y, W - pad(), y + th);
             for (int i = 0; i < thumbs.size(); i++) {
                 Bitmap b = thumbs.get(i);
                 if (b == null) continue;
-                float x = xOf(thumbTimes.get(i)[0]);
-                float tw = th * b.getWidth() / Math.max(1, b.getHeight());
-                r.set(x, y, x + tw, y + th);
-                c.drawBitmap(b, null, r, null);
+                float th = y1 - y0, x = xOf(thumbTimes.get(i)[0]), tw = Math.max((R - l) / 10 + 1, th * b.getWidth() / Math.max(1, b.getHeight()));
+                float bh = tw * b.getHeight() / Math.max(1, b.getWidth());
+                r.set(x, y0 + (th - bh) / 2, x + tw, y0 + (th + bh) / 2);
+                c.drawBitmap(b, null, r, picture);
             }
-            c.restore();
-            y += th + 4 * d;
         }
-        float wh = H - y - 6 * d, mid = y + wh / 2;
-        fill.setColor(0xFF0B0E15);
-        c.drawRect(pad(), y, W - pad(), y + wh, fill);
-        if (peaks != null && peaks.length > 0) {
-            int cols = (int) Math.max(2, W - 2 * pad());
-            path.reset();
-            for (int col = 0; col < cols; col++) {
-                int i0 = col * peaks.length / cols, i1 = Math.max(i0 + 1, (col + 1) * peaks.length / cols);
-                float v = 0;
-                for (int i = i0; i < i1 && i < peaks.length; i++) v = Math.max(v, peaks[i]);
-                float x = pad() + col, hh = v * (wh / 2 - d);
-                if (col == 0) path.moveTo(x, mid - hh);
-                else path.lineTo(x, mid - hh);
-            }
-            for (int col = cols - 1; col >= 0; col--) {
-                int i0 = col * peaks.length / cols, i1 = Math.max(i0 + 1, (col + 1) * peaks.length / cols);
-                float v = 0;
-                for (int i = i0; i < i1 && i < peaks.length; i++) v = Math.max(v, peaks[i]);
-                path.lineTo(pad() + col, mid + v * (wh / 2 - d));
-            }
-            path.close();
-            fill.setColor(Ui.ACCENT);
-            c.drawPath(path, fill);
-        } else {
-            text.setTextAlign(Paint.Align.CENTER);
-            c.drawText(hasAudio ? "drawing waveform…" : "no audio", W / 2, mid + 4 * d, text);
-        }
-        float y0 = top, y1 = H - 4 * d;
+        wave(c, l, R, hasVideo ? y1 - 26 * d : y0, y1, d);
         float sx = xOf(start), ex = xOf(end >= 0 ? end : dur);
-        fill.setColor(0x99000000);
-        if (sx > pad()) c.drawRect(pad(), y0, sx, y1, fill);
-        if (ex < W - pad()) c.drawRect(ex, y0, W - pad(), y1, fill);
+        fill.setColor(0xB81A1D21);
+        if (sx > l) c.drawRect(l, y0, sx, y1, fill);
+        if (ex < R) c.drawRect(ex, y0, R, y1, fill);
         if (cutA >= 0 && cutB > cutA) {
             float ax = xOf(cutA), bx = xOf(cutB);
-            fill.setColor(0x66FF5D73);
+            c.save();
+            c.clipRect(ax, y0, bx, y1);
+            fill.setColor(0xCC1A1D21);
             c.drawRect(ax, y0, bx, y1, fill);
-            text.setColor(0xFFFFFFFF);
-            text.setTextAlign(Paint.Align.CENTER);
-            c.drawText("✂ removed", (ax + bx) / 2, y0 + 12 * d, text);
-            handle(c, ax, y0, y1, Ui.RED, d);
-            handle(c, bx, y0, y1, Ui.RED, d);
+            line.setColor(Ui.RED);
+            line.setStrokeWidth(1.5f * d);
+            for (float x = ax - (y1 - y0); x < bx; x += 9 * d) c.drawLine(x, y1, x + (y1 - y0), y0, line);
+            c.restore();
         }
-        handle(c, sx, y0, y1, Ui.GREEN, d);
-        handle(c, ex, y0, y1, Ui.GREEN, d);
-        // playhead
+        c.restore();
+
+        // yellow frame around what stays, with a grip at each end
+        fill.setColor(Ui.ACCENT);
+        float g = 16 * d, bar = 3 * d;
+        c.drawRect(sx - d, y0 - bar, ex + d, y0, fill);
+        c.drawRect(sx - d, y1, ex + d, y1 + bar, fill);
+        grip(c, sx - g, sx, y0 - bar, y1 + bar, true, d);
+        grip(c, ex, ex + g, y0 - bar, y1 + bar, false, d);
+        if (cutA >= 0 && cutB > cutA) {
+            knob(c, xOf(cutA), y0, y1, d);
+            knob(c, xOf(cutB), y0, y1, d);
+        }
+
         float px = xOf(pos);
-        line.setColor(0xFFFFFFFF);
-        line.setStrokeWidth(2 * d);
-        c.drawLine(px, 12 * d, px, H - 2 * d, line);
-        path.reset();
-        path.moveTo(px - 7 * d, 10 * d);
-        path.lineTo(px + 7 * d, 10 * d);
-        path.lineTo(px, 20 * d);
-        path.close();
-        fill.setColor(0xFFFFFFFF);
-        c.drawPath(path, fill);
+        fill.setColor(0x66000000);
+        c.drawRoundRect(px - 2.5f * d, y0 - 7 * d, px + 2.5f * d, y1 + 6 * d, 2.5f * d, 2.5f * d, fill);
+        fill.setColor(Ui.FG);
+        c.drawRoundRect(px - 1.5f * d, y0 - 7 * d, px + 1.5f * d, y1 + 6 * d, 1.5f * d, 1.5f * d, fill);
+        if (drag != null) {                                 // time under the finger
+            String s = EditEngine.hms(pos);
+            float tw = text.measureText(s) / 2 + 8 * d, cx = Math.max(tw, Math.min(W - tw, px));
+            fill.setColor(drag.equals("pos") ? Ui.FG : drag.startsWith("cut") ? Ui.RED : Ui.ACCENT);
+            c.drawRoundRect(cx - tw, 0, cx + tw, 18 * d, 6 * d, 6 * d, fill);
+            text.setColor(Ui.BG);
+            c.drawText(s, cx, 13 * d, text);
+        }
     }
 
-    private void handle(Canvas c, float x, float y0, float y1, int color, float d) {
-        line.setColor(color);
-        line.setStrokeWidth(3 * d);
-        c.drawLine(x, y0, x, y1, line);
-        fill.setColor(color);
-        c.drawCircle(x, y1 - 8 * d, 8 * d, fill);
+    private static String label(double t, boolean fine) {
+        String s = EditEngine.hms(t);
+        return !fine && s.contains(".") ? s.substring(0, s.indexOf('.')) : s;
+    }
+
+    private void wave(Canvas c, float l, float R, float y0, float y1, float d) {
+        if (peaks == null || peaks.length == 0) {
+            if (!hasVideo) c.drawText(hasAudio ? "Reading the sound" : "No sound", (l + R) / 2, (y0 + y1) / 2 + 4 * d, text);
+            return;
+        }
+        if (hasVideo) {
+            fill.setColor(0x99000000);
+            c.drawRect(l, y0, R, y1, fill);
+        }
+        float step = 3 * d, mid = (y0 + y1) / 2, room = (y1 - y0) / 2 - 2 * d;
+        int cols = Math.max(2, (int) ((R - l) / step));
+        line.setColor(hasVideo ? 0xCCF3F1EC : Ui.MUTED);
+        line.setStrokeWidth(1.8f * d);
+        for (int k = 0; k < cols; k++) {
+            int i0 = k * peaks.length / cols, i1 = Math.max(i0 + 1, (k + 1) * peaks.length / cols);
+            float v = 0;
+            for (int i = i0; i < i1 && i < peaks.length; i++) v = Math.max(v, peaks[i]);
+            float x = l + (k + .5f) * step, h = Math.max(d * .5f, v * room);
+            c.drawLine(x, mid - h, x, mid + h, line);
+        }
+    }
+
+    private void grip(Canvas c, float x0, float x1, float y0, float y1, boolean left, float d) {
+        float k = 7 * d;
+        path.reset();
+        r.set(x0, y0, x1, y1);
+        path.addRoundRect(r, left ? new float[]{k, k, 0, 0, 0, 0, k, k} : new float[]{0, 0, k, k, k, k, 0, 0}, Path.Direction.CW);
+        fill.setColor(Ui.ACCENT);
+        c.drawPath(path, fill);
+        line.setColor(Ui.ON_ACCENT);
+        line.setStrokeWidth(2 * d);
+        float cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, a = left ? 2.5f * d : -2.5f * d;
+        c.drawLine(cx + a, cy - 6 * d, cx - a, cy, line);
+        c.drawLine(cx - a, cy, cx + a, cy + 6 * d, line);
+    }
+
+    private void knob(Canvas c, float x, float y0, float y1, float d) {
+        fill.setColor(Ui.RED);
+        c.drawRect(x - 1.5f * d, y0, x + 1.5f * d, y1, fill);
+        float cy = (y0 + y1) / 2;
+        c.drawRoundRect(x - 6 * d, cy - 13 * d, x + 6 * d, cy + 13 * d, 6 * d, 6 * d, fill);
+        line.setColor(Ui.BG);
+        line.setStrokeWidth(1.5f * d);
+        c.drawLine(x - 1.8f * d, cy - 5 * d, x - 1.8f * d, cy + 5 * d, line);
+        c.drawLine(x + 1.8f * d, cy - 5 * d, x + 1.8f * d, cy + 5 * d, line);
     }
 
     private String hit(float x) {
         String best = null;
-        float bd = Ui.dp(getContext(), 22);
+        float bd = Ui.dp(getContext(), 20);
+        float g = Ui.dp(getContext(), 8);
+        float[] off = {-g, g, 0, 0};                  // the end grips sit just outside what they mark
         String[] kinds = {"start", "end", "cutA", "cutB"};
         double[] ts = {start, end >= 0 ? end : dur, cutA, cutB};
         for (int i = 0; i < kinds.length; i++) {
             if (ts[i] < 0 || (i >= 2 && !(cutA >= 0 && cutB > cutA))) continue;
-            float dd = Math.abs(xOf(ts[i]) - x);
+            float dd = Math.abs(xOf(ts[i]) + off[i] - x);
             if (dd < bd) {
                 bd = dd;
                 best = kinds[i];
@@ -246,24 +275,37 @@ final class TimelineView extends View {
     @Override
     public boolean onTouchEvent(MotionEvent e) {
         if (dur <= 0) return false;
-        double t = tOf(e.getX());
+        double t = tOf(e.getX() + grab);
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 getParent().requestDisallowInterceptTouchEvent(true);
                 drag = hit(e.getX());
+                grab = drag == null ? 0 : xOf(at(drag)) - e.getX();   // no jump when a handle is picked up
                 if (drag == null) drag = "pos";
+                else Ui.tick(this);
                 // fall through
             case MotionEvent.ACTION_MOVE:
-                apply(t, false);
+                apply(tOf(e.getX() + grab), false);
                 return true;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
                 apply(t, true);
                 drag = null;
+                grab = 0;
+                invalidate();
                 getParent().requestDisallowInterceptTouchEvent(false);
                 return true;
             default:
                 return super.onTouchEvent(e);
+        }
+    }
+
+    private double at(String kind) {
+        switch (kind) {
+            case "start": return start;
+            case "end": return end >= 0 ? end : dur;
+            case "cutA": return cutA;
+            default: return cutB;
         }
     }
 

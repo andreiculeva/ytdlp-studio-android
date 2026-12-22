@@ -72,7 +72,7 @@ final class CropView extends View {
         layoutImage();
         if (editable) {
             p.setStyle(Paint.Style.FILL);
-            p.setColor(0xFF05070B);
+            p.setColor(Ui.BLACK);
             c.drawRect(img, p);
             if (frame != null) c.drawBitmap(frame, null, img, bmp);
         }
@@ -80,7 +80,7 @@ final class CropView extends View {
         r.set((float) (img.left + rect[0] * img.width()), (float) (img.top + rect[1] * img.height()),
                 (float) (img.left + (rect[0] + rect[2]) * img.width()), (float) (img.top + (rect[1] + rect[3]) * img.height()));
         p.setStyle(Paint.Style.FILL);
-        p.setColor(editable ? 0xA6000000 : 0xCC05070B);
+        p.setColor(editable ? 0xA6000000 : 0xCC0C0E10);
         c.drawRect(img.left, img.top, img.right, r.top, p);
         c.drawRect(img.left, r.bottom, img.right, img.bottom, p);
         c.drawRect(img.left, r.top, r.left, r.bottom, p);
@@ -100,6 +100,7 @@ final class CropView extends View {
         c.drawRect(r, p);
         if (!editable) return;
         p.setStrokeWidth(d(4));
+        p.setColor(Ui.ACCENT);
         p.setStrokeCap(Paint.Cap.ROUND);
         float n = Math.min(d(20), Math.min(r.width(), r.height()) / 3);
         corner(c, r.left, r.top, n, n);

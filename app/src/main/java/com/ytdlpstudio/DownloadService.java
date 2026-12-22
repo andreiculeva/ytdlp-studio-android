@@ -54,16 +54,16 @@ public final class DownloadService extends Service {
         Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(c, channel) : new Notification.Builder(c);
         Intent open = new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent pi = PendingIntent.getActivity(c, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        return b.setSmallIcon(R.drawable.ic_stat).setContentIntent(pi).setColor(0xFF7C5CFF);
+        return b.setSmallIcon(R.drawable.ic_stat).setContentIntent(pi).setColor(Ui.ACCENT);
     }
 
     static void notifyFinished(Context c, int done, int failed, String login) {
         channels(c);
         if (done + failed == 0) return;
-        String text = done + " finished" + (failed > 0 ? " · " + failed + " failed" : "");
+        String text = done + " finished" + (failed > 0 ? ", " + failed + " failed" : "");
         Notification n = builder(c, CH_DONE)
                 .setContentTitle(login != null ? login : failed > 0 ? "Downloads finished with errors" : "Downloads complete")
-                .setContentText(login != null ? "Tap to sign in and continue · " + text : text)
+                .setContentText(login != null ? "Tap to sign in and continue. " + text : text)
                 .setAutoCancel(true)
                 .build();
         try {
@@ -111,7 +111,7 @@ public final class DownloadService extends Service {
         List<Job> list = DownloadManager.get(this).snapshot();
         int active = 0, queued = 0;
         double speed = 0, pct = 0;
-        String first = "Preparing…";
+        String first = "Preparing";
         for (Job j : list) {
             if (j.isActive()) {
                 if (active == 0) first = j.title;
@@ -125,7 +125,7 @@ public final class DownloadService extends Service {
             int ep = (int) EditEngine.statusPct;
             return builder(this, CH_PROGRESS)
                     .setContentTitle("Converting with FFmpeg")
-                    .setContentText(EditEngine.status + " · " + ep + "%")
+                    .setContentText(EditEngine.status + ", " + ep + "%")
                     .setOngoing(true)
                     .setOnlyAlertOnce(true)
                     .setProgress(100, ep, ep == 0)
@@ -133,8 +133,8 @@ public final class DownloadService extends Service {
         }
         String title = active <= 1 ? first : active + " downloads running";
         String text = String.format(Locale.US, "%d%%%s%s", p,
-                speed > 0 ? " · " + Fmt.size(speed) + "/s" : "",
-                queued > 0 ? " · " + queued + " queued" : "");
+                speed > 0 ? ", " + Fmt.size(speed) + "/s" : "",
+                queued > 0 ? ", " + queued + " queued" : "");
         return builder(this, CH_PROGRESS)
                 .setContentTitle(title)
                 .setContentText(text)

@@ -1,48 +1,59 @@
 package com.ytdlpstudio;
 
 import android.app.Activity;
-import android.app.AlertDialog;
-import android.content.ClipData;
-import android.content.ClipboardManager;
 import android.content.Intent;
-import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
-import android.text.Editable;
 import android.text.InputType;
-import android.text.TextWatcher;
+import android.transition.AutoTransition;
+import android.transition.TransitionManager;
 import android.view.Gravity;
 import android.view.View;
-import android.widget.AdapterView;
-import android.widget.Button;
-import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.Spinner;
-import android.widget.Switch;
 import android.widget.TextView;
-import android.widget.Toast;
 
+import java.io.BufferedReader;
 import java.io.File;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.util.List;
+import java.util.Locale;
 import java.util.function.Consumer;
-import java.util.function.IntConsumer;
-import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 
-/** Every option, grouped into cards. Changes apply to items added afterwards. */
+/** Every option, in groups that open in place. Changes apply to downloads added afterwards. */
 public final class SettingsActivity extends Activity {
+    static final String EXTRA_GROUP = "group";
     private static final int REQ_TREE = 21, REQ_COOKIES = 22, REQ_LOGIN = 23;
+    private static final int URL_TYPE = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI;
     private DownloadManager mgr;
     private Opts o;
-    private TextView destValue, cookiesValue, ytdlpValue;
-    private LinearLayout logins;
+    private ValueRow destRow, cookiesRow;
+    private LinearLayout page, cluster;
+    private ScrollView scroll;
+    private Runnable refreshLogins = () -> {
+    };
+    private String open = "";
+    private Group openGroup;
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         mgr = DownloadManager.get(this);
         o = mgr.opts;
+        String g = b != null ? b.getString("open") : getIntent().getStringExtra(EXTRA_GROUP);
+        if (g != null) open = g;
         setContentView(build());
+        if (openGroup != null) scroll.post(() -> scroll.scrollTo(0, Math.max(0, openGroup.top() - dp(8))));
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle b) {
+        super.onSaveInstanceState(b);
+        b.putString("open", openGroup == null ? "" : openGroup.key);
     }
 
     @Override
@@ -56,405 +67,420 @@ public final class SettingsActivity extends Activity {
         return Ui.dp(this, v);
     }
 
+    private void say(String s) {
+        Snack.show(this, s);
+    }
+
+    // ───────────────────────────────────────────── groups that open in place
+    private final class Group {
+        final String key;
+        final LinearLayout box, body;
+        final TextView sub;
+        final ImageView chev;
+        final Supplier<String> summary;
+        final Consumer<Form> fill;
+
+        Group(String key, int icon, String title, Supplier<String> summary, Consumer<Form> fill) {
+            this.key = key;
+            this.summary = summary;
+            this.fill = fill;
+            box = Ui.column(SettingsActivity.this);
+            LinearLayout h = Ui.row(SettingsActivity.this);
+            h.setMinimumHeight(dp(64));
+            h.setPadding(dp(16), dp(10), dp(14), dp(10));
+            h.setBackground(Ui.ripple(SettingsActivity.this, 0, 14));
+            h.addView(Ui.icon(SettingsActivity.this, icon, Ui.FG, 22), Ui.margins(Ui.lp(dp(22), dp(22)), SettingsActivity.this, 0, 0, 16, 0));
+            LinearLayout col = Ui.column(SettingsActivity.this);
+            col.addView(Ui.text(SettingsActivity.this, title, 15.5f, Ui.FG, true));
+            sub = Ui.text(SettingsActivity.this, summary.get(), 13.5f, Ui.MUTED, false);
+            Form.ellipsize(sub, 1);
+            sub.setPadding(0, dp(3), 0, 0);
+            col.addView(sub);
+            h.addView(col, Ui.lp(0, Ui.WRAP, 1));
+            chev = Ui.icon(SettingsActivity.this, R.drawable.ic_chevron_down, Ui.DIM, 20);
+            h.addView(chev);
+            h.setOnClickListener(v -> toggle());
+            box.addView(h);
+            body = Ui.column(SettingsActivity.this);
+            body.setBackgroundColor(0xFF1F2328);
+            body.setVisibility(View.GONE);
+            box.addView(body);
+        }
+
+        void sync() {
+            sub.setText(summary.get());
+        }
+
+        int top() {
+            return box.getTop() + ((View) box.getParent()).getTop();
+        }
+
+        void expand(boolean on) {
+            if (on && body.getChildCount() == 0) fill.accept(new Form(SettingsActivity.this, body, this::sync));
+            body.setVisibility(on ? View.VISIBLE : View.GONE);
+            chev.animate().rotation(on ? 180 : 0).setDuration(200).start();
+        }
+
+        void toggle() {
+            boolean on = body.getVisibility() != View.VISIBLE;
+            TransitionManager.beginDelayedTransition(page, new AutoTransition().setOrdering(AutoTransition.ORDERING_TOGETHER).setDuration(200));
+            if (openGroup != null && openGroup != this) openGroup.expand(false);
+            expand(on);
+            openGroup = on ? this : null;
+            if (on) page.postDelayed(() -> scroll.smoothScrollTo(0, Math.max(0, top() - dp(8))), 220);
+        }
+    }
+
+    private void cluster() {
+        cluster = Ui.column(this);
+        cluster.setBackground(Ui.round(this, Ui.SURFACE, 14));
+        cluster.setClipToOutline(true);
+        page.addView(cluster, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 0, 0, 14));
+    }
+
+    private void group(String key, int icon, String title, Supplier<String> summary, Consumer<Form> fill) {
+        if (cluster.getChildCount() > 0) cluster.addView(Ui.line(this), Ui.margins(Ui.lp(Ui.MATCH, Math.max(1, dp(.75f))), this, 54, 0, 0, 0));
+        Group g = new Group(key, icon, title, summary, fill);
+        cluster.addView(g.box);
+        if (key.equals(open)) {
+            g.expand(true);
+            openGroup = g;
+        }
+    }
+
+    private static String name(String[] labels, String[] vals, String v) {
+        return labels[Math.max(0, MainActivity.indexOf(vals, v))];
+    }
+
+    private static String list(String none, Object... pairs) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < pairs.length; i += 2) if ((Boolean) pairs[i]) sb.append(sb.length() > 0 ? ", " : "").append(pairs[i + 1]);
+        if (sb.length() == 0) return none;
+        return Character.toUpperCase(sb.charAt(0)) + sb.substring(1);
+    }
+
+    /** Back button and title used by the plain screens. */
+    static LinearLayout topBar(Activity a, String title) {
+        LinearLayout bar = Ui.row(a);
+        bar.setPadding(Ui.dp(a, 6), Ui.dp(a, 6), Ui.dp(a, 8), Ui.dp(a, 6));
+        View back = Ui.iconButton(a, R.drawable.ic_chevron_left, "Back");
+        back.setOnClickListener(v -> a.finish());
+        bar.addView(back);
+        TextView t = Ui.text(a, title, 21, Ui.FG, true);
+        bar.addView(t, Ui.margins(Ui.lp(0, Ui.WRAP, 1), a, 4, 0, 0, 0));
+        return bar;
+    }
+
     private View build() {
         LinearLayout root = Ui.column(this);
         root.setBackgroundColor(Ui.BG);
-        LinearLayout bar = Ui.row(this);
-        bar.setBackgroundColor(Ui.PANEL);
-        bar.setPadding(dp(8), dp(10), dp(16), dp(10));
-        Button back = Ui.button(this, "‹  Back", false);
-        back.setOnClickListener(v -> finish());
-        bar.addView(back);
-        TextView title = Ui.text(this, "Options", 19, Ui.FG, true);
-        title.setPadding(dp(14), 0, 0, 0);
-        bar.addView(title, Ui.lp(0, Ui.WRAP, 1));
-        root.addView(bar);
+        root.addView(topBar(this, "Options"));
+        View line = Ui.line(this);
+        line.setAlpha(0);
+        root.addView(line);
+        scroll = new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setOnScrollChangeListener((v, x, y, ox, oy) -> line.setAlpha(Math.min(1, y / (float) dp(12))));
+        page = Ui.column(this);
+        page.setPadding(dp(16), dp(6), dp(16), dp(32));
+        scroll.addView(page);
+        root.addView(scroll, Ui.lp(Ui.MATCH, 0, 1));
 
-        ScrollView sv = new ScrollView(this);
-        LinearLayout c = Ui.column(this);
-        c.setPadding(dp(14), dp(12), dp(14), dp(40));
-        sv.addView(c);
-        root.addView(sv, Ui.lp(Ui.MATCH, 0, 1));
-
-        // ── format
-        LinearLayout k = section(c, "What to download");
-        spinner(k, "Mode", new String[]{"Video + Audio", "Audio only", "Video only (no sound)", "Custom format string"},
-                new String[]{"video", "audio", "videoonly", "custom"}, () -> o.mode, v -> o.mode = v);
-        spinner(k, "Max resolution", MainActivity.QUALITY_LABELS, MainActivity.QUALITY_VALUES, () -> o.quality, v -> o.quality = v);
-        spinner(k, "Preferred codec", new String[]{"Any (best available)", "H.264 / AVC (most compatible)", "H.265 / HEVC", "VP9", "AV1"},
-                new String[]{"Any", "h264", "h265", "vp9", "av01"}, () -> o.vcodec, v -> o.vcodec = v);
-        spinner(k, "Max frame rate", new String[]{"Any", "60", "50", "30", "25", "24"}, null, () -> o.fps, v -> o.fps = v);
-        spinner(k, "Merge video+audio into", new String[]{"mp4", "mkv", "webm", "mov"}, null, () -> o.merge, v -> o.merge = v);
-        text(k, "Custom format string", "e.g. bv*[height<=1080]+ba/b", () -> o.customFormat, v -> o.customFormat = v);
-        note(k, "Codec and resolution are preferences: if not available, the closest match is used.");
-
-        k = section(c, "Audio extraction");
-        spinner(k, "Format", MainActivity.AUDIO_LABELS, MainActivity.AUDIO_VALUES, () -> o.audioFormat, v -> o.audioFormat = v);
-        spinner(k, "Quality", new String[]{"Best (VBR 0)", "320 kbps", "256 kbps", "192 kbps", "160 kbps", "128 kbps", "96 kbps", "Small (VBR 7)"},
-                new String[]{"0", "320K", "256K", "192K", "160K", "128K", "96K", "7"}, () -> o.audioQuality, v -> o.audioQuality = v);
-        spinner(k, "Sample rate", new String[]{"Original", "48000", "44100", "32000", "22050"}, null, () -> o.sampleRate, v -> o.sampleRate = v);
-        spinner(k, "Channels", new String[]{"Original", "Stereo", "Mono"}, null, () -> o.channels, v -> o.channels = v);
-        toggle(k, "Normalise loudness", "EBU R128 (−16 LUFS) so every track plays at a similar volume", () -> o.normalize, v -> o.normalize = v);
-
-        // ── conversion
-        k = section(c, "Conversion (FFmpeg)");
-        spinner(k, "Convert video to", new String[]{"Keep as downloaded", "mp4", "mkv", "webm", "mov", "avi", "gif"},
-                new String[]{"Auto", "mp4", "mkv", "webm", "mov", "avi", "gif"}, () -> o.container, v -> o.container = v);
-        toggle(k, "Re-encode", "Off = remux: instant & lossless, only changes the container.\nOn = full re-encode with the settings below (slow on phones).",
-                () -> o.recode, v -> o.recode = v);
-        spinner(k, "Video encoder", new String[]{"H.264 (libx264)", "H.265 (libx265)", "H.264 hardware (MediaCodec)", "H.265 hardware (MediaCodec)",
-                        "VP9 (libvpx)", "AV1 (libaom)", "AV1 (SVT)", "Copy video stream"},
-                new String[]{"libx264", "libx265", "h264_mediacodec", "hevc_mediacodec", "libvpx-vp9", "libaom-av1", "libsvtav1", "copy"},
-                () -> o.reVcodec, v -> o.reVcodec = v);
-        number(k, "Quality (CRF, lower = better)", 0, 63, () -> o.reCrf, v -> o.reCrf = v);
-        spinner(k, "Speed preset", new String[]{"ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"},
-                null, () -> o.rePreset, v -> o.rePreset = v);
-        spinner(k, "Audio codec", new String[]{"aac", "libopus", "libmp3lame", "flac", "copy"}, null, () -> o.reAcodec, v -> o.reAcodec = v);
-        spinner(k, "Audio bitrate", new String[]{"96k", "128k", "160k", "192k", "256k", "320k"}, null, () -> o.reAbitrate, v -> o.reAbitrate = v);
-        text(k, "Extra FFmpeg arguments", "e.g. -vf scale=-2:720", () -> o.reExtra, v -> o.reExtra = v);
-        note(k, "Hardware encoders are much faster and save battery; CRF is converted to a bitrate for them.");
-
-        // ── extras
-        k = section(c, "Embed & metadata");
-        toggle(k, "Embed thumbnail / cover art", null, () -> o.embedThumb, v -> o.embedThumb = v);
-        toggle(k, "Embed metadata (title, artist…)", null, () -> o.embedMeta, v -> o.embedMeta = v);
-        toggle(k, "Embed chapters", null, () -> o.embedChapters, v -> o.embedChapters = v);
-        toggle(k, "Also save thumbnail as .jpg", null, () -> o.writeThumb, v -> o.writeThumb = v);
-        toggle(k, "Also save description", null, () -> o.writeDesc, v -> o.writeDesc = v);
-        toggle(k, "Also save info JSON", null, () -> o.writeInfo, v -> o.writeInfo = v);
-
-        k = section(c, "Subtitles");
-        toggle(k, "Download subtitles", null, () -> o.writeSubs, v -> o.writeSubs = v);
-        toggle(k, "Include auto-generated", null, () -> o.autoSubs, v -> o.autoSubs = v);
-        toggle(k, "Embed into the video", "mp4 / mkv / webm", () -> o.embedSubs, v -> o.embedSubs = v);
-        text(k, "Languages", "en.*,it,es   or   all", () -> o.subLangs, v -> o.subLangs = v);
-        spinner(k, "Convert to", new String[]{"srt", "ass", "vtt", "lrc", "original"}, null, () -> o.subFormat, v -> o.subFormat = v);
-
-        k = section(c, "SponsorBlock & chapters");
-        spinner(k, "SponsorBlock (YouTube)", new String[]{"Off", "Mark as chapters", "Remove segments"},
-                new String[]{"Off", "Mark", "Remove"}, () -> o.sponsor, v -> o.sponsor = v);
-        text(k, "Categories", "sponsor,intro,outro,selfpromo,interaction…", () -> o.sbCats, v -> o.sbCats = v);
-        toggle(k, "Split into one file per chapter", "Great for albums and long mixes", () -> o.splitChapters, v -> o.splitChapters = v);
-
-        k = section(c, "Trim / download a clip");
-        toggle(k, "Only download a time range", null, () -> o.section, v -> o.section = v);
-        text(k, "Start", "00:01:30", () -> o.secStart, v -> o.secStart = v);
-        text(k, "End", "00:02:45  or  inf", () -> o.secEnd, v -> o.secEnd = v);
-        toggle(k, "Frame-accurate cuts", "Re-encodes around the cut points (slower)", () -> o.forceKeyframes, v -> o.forceKeyframes = v);
-
-        // ── output
-        k = section(c, "Save location & files");
-        LinearLayout dr = Ui.row(this);
-        LinearLayout dc = Ui.column(this);
-        dc.addView(Ui.text(this, "Folder", 14, Ui.FG, false));
-        destValue = Ui.text(this, Storage.label(mgr.destUri), 12.5f, Ui.MUTED, false);
-        dc.addView(destValue);
-        dr.addView(dc, Ui.lp(0, Ui.WRAP, 1));
-        Button reset = Ui.button(this, "Default", false);
-        reset.setOnClickListener(v -> {
-            mgr.setDest("");
-            destValue.setText(Storage.label(""));
+        String[] modeL = {"Video with sound", "Audio only", "Video without sound", "Custom format"}, modeV = {"video", "audio", "videoonly", "custom"};
+        cluster();
+        group("video", R.drawable.ic_film, "Video", () -> o.mode.equals("custom") ? "Custom format: " + o.customFormat
+                : o.merge.toUpperCase(Locale.ROOT) + ", " + (o.quality.equals("Best") ? "best quality" : "up to " + o.quality), f -> {
+            f.select("What to download", modeL, modeV, () -> o.mode, v -> o.mode = v);
+            f.select("Highest quality", MainActivity.QUALITY_LABELS, MainActivity.QUALITY_VALUES, () -> o.quality, v -> o.quality = v);
+            f.select("File type", new String[]{"MP4", "MKV", "WebM", "MOV"}, new String[]{"mp4", "mkv", "webm", "mov"}, () -> o.merge, v -> o.merge = v);
+            f.select("Preferred codec", new String[]{"Best available", "H.264 (plays everywhere)", "H.265 / HEVC", "VP9", "AV1"},
+                    new String[]{"Any", "h264", "h265", "vp9", "av01"}, () -> o.vcodec, v -> o.vcodec = v);
+            f.select("Highest frame rate", new String[]{"Any", "60 fps", "50 fps", "30 fps", "25 fps", "24 fps"}, new String[]{"Any", "60", "50", "30", "25", "24"}, () -> o.fps, v -> o.fps = v);
+            f.text("Custom format", "A yt-dlp format rule. Used when What to download is set to Custom format.", "bv*[height<=1080]+ba/b", "Not set", Sheet.CODE, () -> o.customFormat, v -> o.customFormat = v);
+            f.note("When a site doesn't offer your exact choice, the closest match is used.");
         });
-        Button change = Ui.button(this, "Change", true);
-        change.setOnClickListener(v -> {
-            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-            startActivityForResult(i, REQ_TREE);
+        group("audio", R.drawable.ic_music, "Audio", () -> name(MainActivity.AUDIO_LABELS, MainActivity.AUDIO_VALUES, o.audioFormat) + (o.normalize ? ", even loudness" : ""), f -> {
+            f.select("Format", MainActivity.AUDIO_LABELS, MainActivity.AUDIO_VALUES, () -> o.audioFormat, v -> o.audioFormat = v);
+            f.select("Quality", new String[]{"Best", "320 kbps", "256 kbps", "192 kbps", "160 kbps", "128 kbps", "96 kbps", "Smallest file"},
+                    new String[]{"0", "320K", "256K", "192K", "160K", "128K", "96K", "7"}, () -> o.audioQuality, v -> o.audioQuality = v);
+            f.select("Sample rate", RATE_L, RATE_V, () -> o.sampleRate, v -> o.sampleRate = v);
+            f.select("Channels", new String[]{"Original", "Stereo", "Mono"}, null, () -> o.channels, v -> o.channels = v);
+            f.toggle("Even out loudness", "Every track plays at a similar volume", () -> o.normalize, v -> o.normalize = v);
         });
-        dr.addView(reset, Ui.margins(Ui.lp(Ui.WRAP, Ui.WRAP), this, 0, 0, 6, 0));
-        dr.addView(change);
-        k.addView(dr, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 0, 0, 8));
-        EditText tpl = text(k, "File name template", "%(title)s.%(ext)s", () -> o.template, v -> o.template = v);
-        Button presets = Ui.button(this, "Template presets…", false);
-        String[] tps = {"%(title)s.%(ext)s", "%(title)s [%(id)s].%(ext)s", "%(uploader)s - %(title)s.%(ext)s",
-                "%(upload_date>%Y-%m-%d)s - %(title)s.%(ext)s", "%(playlist_index)03d - %(title)s.%(ext)s"};
-        presets.setOnClickListener(v -> new AlertDialog.Builder(this).setItems(tps, (d, w) -> tpl.setText(tps[w])).show());
-        k.addView(presets, Ui.margins(Ui.lp(Ui.WRAP, Ui.WRAP), this, 0, 0, 0, 6));
-        toggle(k, "Download whole playlist", "For links like watch?v=…&list=…", () -> o.playlist, v -> o.playlist = v);
-        text(k, "Playlist items", "1-5   ·   1,3,7   ·   -5:  (last five)", () -> o.playlistItems, v -> o.playlistItems = v);
-        toggle(k, "Skip unavailable items, keep going", null, () -> o.ignoreErrors, v -> o.ignoreErrors = v);
-        toggle(k, "ASCII-only file names", null, () -> o.restrict, v -> o.restrict = v);
-        toggle(k, "Remember downloads (archive)", "Skips anything already downloaded — perfect for syncing a channel or playlist",
-                () -> o.useArchive, v -> o.useArchive = v);
-        Button clearArchive = Ui.button(this, "Clear download archive", false);
-        clearArchive.setOnClickListener(v -> {
-            File f = mgr.archiveFile();
-            boolean ok = !f.exists() || f.delete();
-            toast(ok ? "Archive cleared" : "Couldn't clear archive");
+        String[] contL = {"Keep as downloaded", "MP4", "MKV", "WebM", "MOV", "AVI", "Animated GIF"}, contV = {"Auto", "mp4", "mkv", "webm", "mov", "avi", "gif"};
+        group("convert", R.drawable.ic_refresh_cw, "Convert after download", () -> o.container.equals("Auto") ? "Off" : "To " + name(contL, contV, o.container) + (o.recode ? ", re-encoded" : ""), f -> {
+            f.select("Convert videos to", contL, contV, () -> o.container, v -> o.container = v);
+            f.toggle("Re-encode", "Off: only the file type changes, instantly and without quality loss. On: uses the settings below, which is slow on phones.", () -> o.recode, v -> o.recode = v);
+            f.select("Video encoder", new String[]{"H.264", "H.265", "H.264, hardware", "H.265, hardware", "VP9", "AV1 (libaom)", "AV1 (SVT)", "Keep the original video"},
+                    new String[]{"libx264", "libx265", "h264_mediacodec", "hevc_mediacodec", "libvpx-vp9", "libaom-av1", "libsvtav1", "copy"}, () -> o.reVcodec, v -> o.reVcodec = v);
+            f.number("Compression", "Lower looks better, higher is smaller", 0, 63, () -> o.reCrf, v -> o.reCrf = v);
+            f.select("Encoding speed", SPEED_L, SPEED_V, () -> o.rePreset, v -> o.rePreset = v);
+            f.select("Audio encoder", new String[]{"AAC", "Opus", "MP3", "FLAC", "Keep the original audio"}, new String[]{"aac", "libopus", "libmp3lame", "flac", "copy"}, () -> o.reAcodec, v -> o.reAcodec = v);
+            f.select("Audio bitrate", new String[]{"96 kbps", "128 kbps", "160 kbps", "192 kbps", "256 kbps", "320 kbps"}, new String[]{"96k", "128k", "160k", "192k", "256k", "320k"}, () -> o.reAbitrate, v -> o.reAbitrate = v);
+            f.text("Extra FFmpeg arguments", "Added to the conversion command.", "-vf scale=-2:720", "None", Sheet.CODE, () -> o.reExtra, v -> o.reExtra = v);
+            f.note("Hardware encoders are much faster and use less battery.");
         });
-        k.addView(clearArchive, Ui.margins(Ui.lp(Ui.WRAP, Ui.WRAP), this, 0, 4, 0, 6));
-        toggle(k, "Use download time as file date", "Off = file date is set to the upload date", () -> o.noMtime, v -> o.noMtime = v);
-        note(k, "Only the finished file is saved to your folder. Partial downloads, separate video/audio streams and temporary files are deleted automatically.");
 
-        // ── logins
-        k = section(c, "Website logins");
-        logins = Ui.column(this);
-        k.addView(logins);
-        Button addLogin = Ui.button(this, "＋  Sign in to a website", true);
-        addLogin.setOnClickListener(v -> pickSite());
-        k.addView(addLogin, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 6, 0, 0));
-        note(k, "For private, age-restricted or members-only content on accounts you own. Logins stay on this phone and are only sent to the website they belong to.");
-        showLogins();
-
-        // ── network
-        k = section(c, "Network");
-        number(k, "Fragment threads (per download)", 1, 32, () -> o.fragThreads, v -> o.fragThreads = v);
-        number(k, "Retries", 0, 100, () -> o.retries, v -> o.retries = v);
-        text(k, "Speed limit per download", "e.g. 2M or 500K (empty = unlimited)", () -> o.rateLimit, v -> o.rateLimit = v);
-        number(k, "Wait between playlist items (s)", 0, 600, () -> o.sleep, v -> o.sleep = v);
-        text(k, "Proxy", "http://host:port  or  socks5://host:port", () -> o.proxy, v -> o.proxy = v);
-        text(k, "User-Agent", "(default)", () -> o.userAgent, v -> o.userAgent = v);
-        LinearLayout cr = Ui.row(this);
-        LinearLayout cc = Ui.column(this);
-        cc.addView(Ui.text(this, "Cookies file (for sites without a saved login)", 14, Ui.FG, false));
-        cookiesValue = Ui.text(this, o.cookiesPath.isEmpty() ? "None" : "cookies.txt loaded", 12.5f, Ui.MUTED, false);
-        cc.addView(cookiesValue);
-        cr.addView(cc, Ui.lp(0, Ui.WRAP, 1));
-        Button pickC = Ui.button(this, "Pick", false);
-        pickC.setOnClickListener(v -> {
-            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
-            startActivityForResult(i, REQ_COOKIES);
-        });
-        pickC.setOnLongClickListener(v -> {
-            o.cookiesPath = "";
-            cookiesValue.setText("None");
-            return true;
-        });
-        cr.addView(pickC);
-        k.addView(cr, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 6, 0, 6));
-        toggle(k, "Don't verify HTTPS certificates", null, () -> o.noCheckCert, v -> o.noCheckCert = v);
-
-        // ── advanced / app
-        k = section(c, "Advanced");
-        text(k, "Extra yt-dlp arguments", "e.g. --match-filter \"duration>60\"", () -> o.extraArgs, v -> o.extraArgs = v);
-        Button cmd = Ui.button(this, "Show yt-dlp command", false);
-        cmd.setOnClickListener(v -> {
-            String s = ArgsBuilder.preview(o, new File("/…/work"), "URL");
-            TextView t = Ui.text(this, s, 12, Ui.FG, false);
-            t.setTypeface(Typeface.MONOSPACE);
-            t.setTextIsSelectable(true);
-            t.setPadding(dp(18), dp(12), dp(18), dp(12));
-            ScrollView w = new ScrollView(this);
-            w.addView(t);
-            new AlertDialog.Builder(this).setTitle("Command for current options").setView(w)
-                    .setNeutralButton("Copy", (d, x) -> {
-                        ClipboardManager cm = getSystemService(ClipboardManager.class);
-                        if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("cmd", s));
-                    })
-                    .setPositiveButton("Close", null).show();
-        });
-        k.addView(cmd, Ui.margins(Ui.lp(Ui.WRAP, Ui.WRAP), this, 0, 6, 0, 0));
-
-        k = section(c, "App");
-        number(k, "Parallel downloads", 1, 8, () -> mgr.maxParallel, mgr::setMaxParallel);
-        toggle(k, "Start downloading as soon as items are added", null, () -> mgr.autostart, v -> mgr.autostart = v);
-        LinearLayout yr = Ui.row(this);
-        LinearLayout yc = Ui.column(this);
-        yc.addView(Ui.text(this, "yt-dlp engine", 14, Ui.FG, false));
-        ytdlpValue = Ui.text(this, mgr.engineReady ? "version " + mgr.ytdlpVersion : "starting…", 12.5f, Ui.MUTED, false);
-        yc.addView(ytdlpValue);
-        yr.addView(yc, Ui.lp(0, Ui.WRAP, 1));
-        Button upd = Ui.button(this, "Update", true);
-        upd.setOnClickListener(v -> {
-            upd.setEnabled(false);
-            ytdlpValue.setText("Updating…");
-            mgr.updateYtdlp(msg -> {
-                upd.setEnabled(true);
-                ytdlpValue.setText(msg);
-                toast(msg);
+        cluster();
+        group("files", R.drawable.ic_folder, "Saving files", () -> Storage.label(mgr.destUri), f -> {
+            destRow = new ValueRow(this, 0, "Folder", Storage.label(mgr.destUri), this::folderSheet);
+            f.add(destRow);
+            String[] tl = {"Title", "Title and video ID", "Uploader, then title", "Date, then title", "Playlist number, then title"};
+            String[] tv = {"%(title)s.%(ext)s", "%(title)s [%(id)s].%(ext)s", "%(uploader)s - %(title)s.%(ext)s", "%(upload_date>%Y-%m-%d)s - %(title)s.%(ext)s", "%(playlist_index)03d - %(title)s.%(ext)s"};
+            ValueRow[] nr = new ValueRow[1];
+            Supplier<String> cur = () -> {
+                int i = MainActivity.indexOf(tv, o.template);
+                return i < 0 ? o.template : tl[i];
+            };
+            nr[0] = new ValueRow(this, 0, "File names", cur.get(), () -> {
+                Sheet s = new Sheet(this).title("File names");
+                for (int i = 0; i < tl.length; i++) {
+                    int n = i;
+                    s.item(0, tl[i], null, Ui.FG, tv[i].equals(o.template), () -> {
+                        o.template = tv[n];
+                        nr[0].set(cur.get());
+                    });
+                }
+                s.item(0, "Write your own", o.template, () -> Sheet.input(this, "File name template", "Uses yt-dlp's template fields.", tv[0], o.template, Sheet.CODE, "Save", v -> {
+                    o.template = v.isEmpty() ? tv[0] : v;
+                    nr[0].set(cur.get());
+                }));
+                s.show();
             });
+            f.add(nr[0]);
+            f.toggle("Download whole playlists", "For links that point to one video inside a playlist", () -> o.playlist, v -> o.playlist = v);
+            f.text("Playlist items", "Choose which items to download. Examples: 1-5 for the first five, 1,3,7 for single items, -5: for the last five.", "1-5", "All", Sheet.CODE, () -> o.playlistItems, v -> o.playlistItems = v);
+            f.toggle("Keep going when an item fails", null, () -> o.ignoreErrors, v -> o.ignoreErrors = v);
+            f.toggle("Skip what I already downloaded", "Handy for keeping up with a channel or playlist", () -> o.useArchive, v -> o.useArchive = v);
+            f.toggle("Simple file names", "Only plain letters, numbers and dashes", () -> o.restrict, v -> o.restrict = v);
+            f.toggle("Date files by download time", "Off: files carry the date the video was published", () -> o.noMtime, v -> o.noMtime = v);
+            f.action(R.drawable.ic_history, "Forget download history", "Lets you download everything again", () -> {
+                File h = mgr.archiveFile();
+                say(!h.exists() || h.delete() ? "Download history cleared" : "Couldn't clear the history");
+            });
+            f.note("Only the finished file is kept. Partial and temporary files are deleted for you.");
         });
-        yr.addView(upd);
-        k.addView(yr, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 4, 0, 6));
-        note(k, "Sites change often — if downloads start failing, tap Update first.");
-        Button resetAll = Ui.button(this, "Reset all options", false);
-        resetAll.setTextColor(Ui.RED);
-        resetAll.setOnClickListener(v -> new AlertDialog.Builder(this).setMessage("Reset every option to its default?")
-                .setPositiveButton("Reset", (d, w) -> {
-                    mgr.opts = new Opts();
-                    mgr.saveOpts();
-                    recreate();
-                }).setNegativeButton("Cancel", null).show());
-        k.addView(resetAll, Ui.margins(Ui.lp(Ui.WRAP, Ui.WRAP), this, 0, 8, 0, 0));
-        TextView about = Ui.text(this, "yt-dlp Studio 1.3 · yt-dlp + Python + FFmpeg run on-device", 12, Ui.DIM, false);
-        about.setGravity(Gravity.CENTER);
-        about.setPadding(0, dp(18), 0, 0);
-        c.addView(about, Ui.lp(Ui.MATCH, Ui.WRAP));
+        group("logins", R.drawable.ic_key_round, "Website logins", () -> {
+            List<Site> l = Accounts.list(this);
+            if (l.isEmpty()) return "None saved";
+            StringBuilder sb = new StringBuilder();
+            for (Site s : l) sb.append(sb.length() > 0 ? ", " : "").append(s.name);
+            return sb.toString();
+        }, f -> {
+            LinearLayout rows = Ui.column(this);
+            f.add(rows);
+            refreshLogins = () -> {
+                rows.removeAllViews();
+                for (Site s : Accounts.list(this)) rows.addView(loginRow(s));
+                if (rows.getChildCount() == 0) {
+                    TextView t = Ui.text(this, "No saved logins", 15, Ui.MUTED, false);
+                    t.setPadding(dp(16), dp(16), dp(16), dp(16));
+                    rows.addView(t);
+                }
+                if (openGroup != null) openGroup.sync();
+            };
+            refreshLogins.run();
+            f.action(R.drawable.ic_plus, "Sign in to a website", null, this::pickSite);
+            f.note("For private, age-restricted or members-only content on accounts you own. Logins stay on this phone and are only sent to the website they belong to.");
+        });
+
+        cluster();
+        group("subs", R.drawable.ic_captions, "Subtitles", () -> o.writeSubs || o.autoSubs ? "On, " + o.subLangs : "Off", f -> {
+            f.toggle("Download subtitles", null, () -> o.writeSubs, v -> o.writeSubs = v);
+            f.toggle("Include automatic subtitles", "Machine-made ones, when there is nothing better", () -> o.autoSubs, v -> o.autoSubs = v);
+            f.toggle("Put them inside the video", "Works with MP4, MKV and WebM", () -> o.embedSubs, v -> o.embedSubs = v);
+            f.text("Languages", "Language codes separated by commas, or all.", "en.*,it,es", "Any", Sheet.CODE, () -> o.subLangs, v -> o.subLangs = v);
+            f.select("Subtitle format", new String[]{"SRT", "ASS", "VTT", "LRC", "Original"}, new String[]{"srt", "ass", "vtt", "lrc", "original"}, () -> o.subFormat, v -> o.subFormat = v);
+        });
+        group("tags", R.drawable.ic_image, "Cover art and tags", () -> list("Off", o.embedThumb, "cover art", o.embedMeta, "title and artist", o.embedChapters, "chapters"), f -> {
+            f.toggle("Add cover art", null, () -> o.embedThumb, v -> o.embedThumb = v);
+            f.toggle("Add title, artist and date", null, () -> o.embedMeta, v -> o.embedMeta = v);
+            f.toggle("Add chapters", null, () -> o.embedChapters, v -> o.embedChapters = v);
+            f.toggle("Save the picture as a separate JPG", null, () -> o.writeThumb, v -> o.writeThumb = v);
+            f.toggle("Save the description as a text file", null, () -> o.writeDesc, v -> o.writeDesc = v);
+            f.toggle("Save all details as a JSON file", null, () -> o.writeInfo, v -> o.writeInfo = v);
+        });
+        String[] sbL = {"Off", "Mark as chapters", "Cut out"}, sbV = {"Off", "Mark", "Remove"};
+        group("sponsor", R.drawable.ic_bookmark, "Sponsors and chapters", () -> list("Off", !o.sponsor.equals("Off"), "sponsors " + (o.sponsor.equals("Mark") ? "marked" : "cut out"), o.splitChapters, "one file per chapter"), f -> {
+            f.select("Sponsored parts on YouTube", sbL, sbV, () -> o.sponsor, v -> o.sponsor = v);
+            f.text("What counts", "SponsorBlock categories separated by commas: sponsor, selfpromo, interaction, intro, outro, preview, music_offtopic, filler.", "sponsor,selfpromo", "None", Sheet.CODE, () -> o.sbCats, v -> o.sbCats = v);
+            f.toggle("One file per chapter", "Good for albums and long mixes", () -> o.splitChapters, v -> o.splitChapters = v);
+        });
+        group("clip", R.drawable.ic_scissors, "Download only a clip", () -> o.section ? "From " + o.secStart + " to " + o.secEnd : "Off", f -> {
+            f.toggle("Download only a part", null, () -> o.section, v -> o.section = v);
+            f.text("Start", "Hours, minutes and seconds.", "00:01:30", "Beginning", Sheet.CODE, () -> o.secStart, v -> o.secStart = v);
+            f.text("End", "Hours, minutes and seconds, or inf for the end of the video.", "00:02:45", "End of video", Sheet.CODE, () -> o.secEnd, v -> o.secEnd = v);
+            f.toggle("Cut exactly on time", "Slower, because the video around the cuts is re-encoded", () -> o.forceKeyframes, v -> o.forceKeyframes = v);
+        });
+
+        cluster();
+        group("network", R.drawable.ic_gauge, "Speed and network", () -> (mgr.maxParallel == 1 ? "One at a time" : mgr.maxParallel + " at once") + (o.rateLimit.isEmpty() ? "" : ", limited to " + o.rateLimit) + (o.proxy.isEmpty() ? "" : ", proxy on"), f -> {
+            f.number("Downloads at the same time", null, 1, 8, () -> mgr.maxParallel, mgr::setMaxParallel);
+            f.toggle("Start as soon as I add a link", null, () -> mgr.autostart, v -> mgr.autostart = v);
+            f.number("Connections per download", "More can be faster", 1, 32, () -> o.fragThreads, v -> o.fragThreads = v);
+            f.number("Retries", null, 0, 100, () -> o.retries, v -> o.retries = v);
+            f.text("Speed limit", "For each download. Use K or M, for example 500K or 2M.", "2M", "None", Sheet.CODE, () -> o.rateLimit, v -> o.rateLimit = v);
+            f.number("Pause between playlist items", "In seconds", 0, 600, () -> o.sleep, v -> o.sleep = v);
+            f.text("Proxy", "Routes downloads through another address, for example to reach videos blocked in your country.", "socks5://host:port", "None", URL_TYPE, () -> o.proxy, v -> o.proxy = v);
+            f.text("Browser identity", "The User-Agent sent to websites.", "Mozilla/5.0 …", "Default", Sheet.CODE, () -> o.userAgent, v -> o.userAgent = v);
+            cookiesRow = new ValueRow(this, 0, "Cookies file", o.cookiesPath.isEmpty() ? "None" : "Loaded", () -> {
+                Sheet s = new Sheet(this).title("Cookies file").message("Used for sites without a saved login.");
+                s.item(R.drawable.ic_file_text, "Choose a cookies.txt file", null, () -> pick(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), REQ_COOKIES));
+                if (!o.cookiesPath.isEmpty()) s.item(R.drawable.ic_trash_2, "Stop using it", null, Ui.RED, false, () -> {
+                    o.cookiesPath = "";
+                    cookiesRow.set("None");
+                });
+                s.show();
+            });
+            f.add(cookiesRow);
+            f.toggle("Ignore certificate errors", "Less secure. Only for sites you trust.", () -> o.noCheckCert, v -> o.noCheckCert = v);
+        });
+        int[] ai = {getSharedPreferences("look", MODE_PRIVATE).getInt("accent", 0)};
+        group("look", R.drawable.ic_palette, "Accent colour", () -> Ui.ACCENT_NAMES[ai[0]], f -> f.add(swatches(ai[0])));
+        group("advanced", R.drawable.ic_terminal, "Advanced", () -> o.extraArgs.isEmpty() ? "Command line" : o.extraArgs, f -> {
+            f.text("Extra yt-dlp arguments", "Added to every download.", "--match-filter \"duration>60\"", "None", Sheet.CODE, () -> o.extraArgs, v -> o.extraArgs = v);
+            f.action(R.drawable.ic_terminal, "Show the yt-dlp command", null, () -> Sheet.log(this, "Command for these options", ArgsBuilder.preview(o, new File("/…/work"), "URL")));
+            f.action(R.drawable.ic_undo_2, "Reset all options", "Logins and downloads are kept", () -> Sheet.confirm(this, "Reset all options?", "Every option goes back to how it was when you installed the app.", "Reset", () -> {
+                mgr.opts = new Opts();
+                mgr.saveOpts();
+                recreate();
+            }));
+        });
+        group("about", R.drawable.ic_info, "Updates and about", () -> mgr.engineReady ? "yt-dlp " + mgr.ytdlpVersion.replace("yt-dlp ", "") : "Starting", f -> {
+            TextView[][] t = new TextView[1][];
+            boolean[] busy = {false};
+            t[0] = f.action(R.drawable.ic_refresh_cw, "Update yt-dlp", "Try this first when downloads start failing", () -> {
+                if (busy[0]) return;
+                busy[0] = true;
+                t[0][1].setText("Updating");
+                mgr.updateYtdlp(msg -> {
+                    busy[0] = false;
+                    t[0][1].setText(msg);
+                    if (openGroup != null) openGroup.sync();
+                });
+            });
+            f.action(R.drawable.ic_file_text, "Licences", null, this::licences);
+            String v = "";
+            try {
+                v = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            } catch (Exception ignored) {
+            }
+            f.note("yt-dlp Studio " + v + ". Downloads and conversions run on this phone with yt-dlp and FFmpeg.");
+        });
         return root;
     }
 
-    // ───────────────────────────────────────────── website logins
-    private void showLogins() {
-        logins.removeAllViews();
-        for (Site s : Accounts.list(this)) {
-            LinearLayout r = Ui.row(this);
-            LinearLayout col = Ui.column(this);
-            col.addView(Ui.text(this, s.name, 14.5f, Ui.FG, false));
-            String when = java.text.DateFormat.getDateInstance().format(new java.util.Date(Accounts.file(this, s).lastModified()));
-            col.addView(Ui.text(this, "✓ Signed in · " + when, 12, Ui.GREEN, false));
-            r.addView(col, Ui.lp(0, Ui.WRAP, 1));
-            Button out = Ui.button(this, "Sign out", false);
-            out.setOnClickListener(v -> {
-                Accounts.signOut(this, s);
-                showLogins();
-                toast("Signed out of " + s.name);
+    static final String[] RATE_L = {"Original", "48 kHz", "44.1 kHz", "32 kHz", "22.05 kHz"}, RATE_V = {"Original", "48000", "44100", "32000", "22050"};
+    static final String[] SPEED_L = {"Fastest, larger file", "Superfast", "Very fast", "Faster", "Fast", "Medium", "Slow", "Slower", "Slowest, smaller file"},
+            SPEED_V = {"ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"};
+
+    private View swatches(int sel) {
+        LinearLayout r = Ui.row(this);
+        r.setPadding(dp(8), dp(12), dp(8), dp(14));
+        for (int i = 0; i < Ui.ACCENTS.length; i++) {
+            int n = i;
+            LinearLayout cell = Ui.column(this);
+            cell.setGravity(Gravity.CENTER_HORIZONTAL);
+            FrameLayout dot = new FrameLayout(this);
+            dot.setBackground(Ui.round(this, Ui.ACCENTS[i], 22));
+            if (i == sel) dot.addView(Ui.icon(this, R.drawable.ic_check, Ui.ON_ACCENT, 22), new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
+            cell.addView(dot, Ui.lp(dp(44), dp(44)));
+            TextView t = Ui.text(this, Ui.ACCENT_NAMES[i], 13, i == sel ? Ui.FG : Ui.MUTED, i == sel);
+            t.setPadding(0, dp(7), 0, 0);
+            cell.addView(t);
+            cell.setSelected(i == sel);
+            Ui.press(cell);
+            cell.setOnClickListener(v -> {
+                if (n == sel) return;
+                Ui.tick(v);
+                Ui.setAccent(this, n);
+                recreate();
             });
-            r.addView(out);
-            logins.addView(r, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 4, 0, 4));
+            r.addView(cell, Ui.lp(0, Ui.WRAP, 1));
         }
-        if (logins.getChildCount() == 0) logins.addView(Ui.text(this, "No saved logins", 13, Ui.DIM, false));
+        return r;
+    }
+
+    private void licences() {
+        StringBuilder sb = new StringBuilder();
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(getAssets().open("licenses.txt")))) {
+            String l;
+            while ((l = r.readLine()) != null) sb.append(l).append('\n');
+        } catch (IOException e) {
+            sb.append("Couldn't open the licence file");
+        }
+        Sheet s = new Sheet(this).title("Licences");
+        TextView t = Ui.text(this, sb.toString().trim(), 13, Ui.MUTED, false);
+        t.setLineSpacing(0, 1.35f);
+        s.add(t).show();
+    }
+
+    // ───────────────────────────────────────────── website logins
+    private View loginRow(Site s) {
+        LinearLayout r = Ui.row(this);
+        r.setPadding(dp(16), dp(8), dp(10), dp(8));
+        LinearLayout col = Ui.column(this);
+        col.addView(Ui.text(this, s.name, 15, Ui.FG, true));
+        String when = java.text.DateFormat.getDateInstance().format(new java.util.Date(Accounts.file(this, s).lastModified()));
+        TextView t = Ui.text(this, "Signed in on " + when, 13, Ui.MUTED, false);
+        t.setPadding(0, dp(3), 0, 0);
+        col.addView(t);
+        r.addView(col, Ui.lp(0, Ui.WRAP, 1));
+        Btn out = new Btn(this, "Sign out", 0, Btn.TONAL).small();
+        out.setOnClickListener(v -> {
+            Accounts.signOut(this, s);
+            refreshLogins.run();
+            say("Signed out of " + s.name);
+        });
+        r.addView(out);
+        return r;
     }
 
     private void pickSite() {
-        String[] names = new String[Site.KNOWN.length + 1];
-        for (int i = 0; i < Site.KNOWN.length; i++) names[i] = Site.KNOWN[i].name;
-        names[names.length - 1] = "Another website…";
-        new AlertDialog.Builder(this).setTitle("Sign in to").setItems(names, (d, w) -> {
-            if (w < Site.KNOWN.length) {
-                startActivityForResult(LoginActivity.intent(this, Site.KNOWN[w], false), REQ_LOGIN);
-                return;
-            }
-            EditText e = Ui.edit(this, "example.com", false);
-            e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-            LinearLayout box = Ui.column(this);
-            box.setPadding(dp(22), dp(10), dp(22), 0);
-            box.addView(e);
-            new AlertDialog.Builder(this).setTitle("Website address").setView(box).setPositiveButton("Open", (d2, w2) -> {
-                String u = e.getText().toString().trim();
-                if (!u.contains("://")) u = "https://" + u;
-                Site s = Site.of(u);
-                if (s == null || !s.key.contains(".")) toast("That doesn't look like a website address");
-                else startActivityForResult(LoginActivity.intent(this, s, false), REQ_LOGIN);
-            }).setNegativeButton("Cancel", null).show();
-        }).show();
+        Sheet s = new Sheet(this).title("Sign in to");
+        for (Site k : Site.KNOWN) s.item(0, k.name, null, () -> startActivityForResult(LoginActivity.intent(this, k, false), REQ_LOGIN));
+        s.divider();
+        s.item(R.drawable.ic_globe, "Another website", null, () -> Sheet.input(this, "Website address", null, "example.com", "", URL_TYPE, "Open sign-in page", v -> {
+            String u = v.contains("://") ? v : "https://" + v;
+            Site w = Site.of(u);
+            if (w == null || !w.key.contains(".")) say("That doesn't look like a website address");
+            else startActivityForResult(LoginActivity.intent(this, w, false), REQ_LOGIN);
+        }));
+        s.show();
     }
 
-    // ───────────────────────────────────────────── builders
-    private LinearLayout section(LinearLayout parent, String title) {
-        LinearLayout k = Ui.card(this);
-        k.addView(Ui.sectionTitle(this, title));
-        parent.addView(k, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 0, 0, 12));
-        return k;
+    // ───────────────────────────────────────────── folder & files
+    private void folderSheet() {
+        Sheet s = new Sheet(this).title("Save to").message(Storage.label(mgr.destUri));
+        s.item(R.drawable.ic_folder_open, "Choose another folder", "On this phone or an SD card", () -> pick(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), REQ_TREE));
+        if (!mgr.destUri.isEmpty()) s.item(R.drawable.ic_undo_2, "Use the default folder", "Download/" + Storage.DEFAULT_SUBDIR, () -> setDest(""));
+        s.show();
     }
 
-    private TextView label(LinearLayout k, String s) {
-        TextView t = Ui.text(this, s, 13, Ui.MUTED, false);
-        t.setPadding(dp(2), dp(6), 0, dp(4));
-        k.addView(t);
-        return t;
+    private void setDest(String uri) {
+        mgr.setDest(uri);
+        if (destRow != null) destRow.set(Storage.label(uri));
+        if (openGroup != null) openGroup.sync();
     }
 
-    private void note(LinearLayout k, String s) {
-        TextView t = Ui.text(this, s, 12, Ui.DIM, false);
-        t.setPadding(dp(2), dp(8), 0, 0);
-        k.addView(t);
-    }
-
-    private void spinner(LinearLayout k, String label, String[] labels, String[] values, Supplier<String> get, Consumer<String> set) {
-        String[] vals = values == null ? labels : values;
-        label(k, label);
-        Spinner s = Ui.spinner(this, labels);
-        int idx = MainActivity.indexOf(vals, get.get());
-        s.setSelection(Math.max(0, idx), false);
-        s.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
-                set.accept(vals[pos]);
-            }
-
-            @Override
-            public void onNothingSelected(AdapterView<?> p) {
-            }
-        });
-        k.addView(s, Ui.margins(Ui.lp(Ui.MATCH, dp(44)), this, 0, 0, 0, 4));
-    }
-
-    private void toggle(LinearLayout k, String label, String hint, Supplier<Boolean> get, Consumer<Boolean> set) {
-        LinearLayout r = Ui.row(this);
-        r.setPadding(0, dp(6), 0, dp(6));
-        LinearLayout col = Ui.column(this);
-        col.addView(Ui.text(this, label, 14.5f, Ui.FG, false));
-        if (hint != null) col.addView(Ui.text(this, hint, 12, Ui.DIM, false));
-        r.addView(col, Ui.lp(0, Ui.WRAP, 1));
-        Switch sw = new Switch(this);
-        Ui.tintSwitch(sw);
-        sw.setChecked(get.get());
-        sw.setOnCheckedChangeListener((b, v) -> set.accept(v));
-        r.addView(sw);
-        r.setOnClickListener(v -> sw.toggle());
-        k.addView(r, Ui.lp(Ui.MATCH, Ui.WRAP));
-    }
-
-    private EditText text(LinearLayout k, String label, String hint, Supplier<String> get, Consumer<String> set) {
-        label(k, label);
-        EditText e = Ui.edit(this, hint, false);
-        e.setText(get.get());
-        e.addTextChangedListener(new TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence s, int a, int b, int c) {
-            }
-
-            @Override
-            public void onTextChanged(CharSequence s, int a, int b, int c) {
-            }
-
-            @Override
-            public void afterTextChanged(Editable s) {
-                set.accept(s.toString());
-            }
-        });
-        k.addView(e, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 0, 0, 4));
-        return e;
-    }
-
-    private void number(LinearLayout k, String label, int min, int max, IntSupplier get, IntConsumer set) {
-        label(k, label);
-        LinearLayout r = Ui.row(this);
-        Button minus = Ui.button(this, "−", false);
-        Button plus = Ui.button(this, "+", false);
-        EditText e = Ui.edit(this, "", false);
-        e.setInputType(InputType.TYPE_CLASS_NUMBER);
-        e.setGravity(Gravity.CENTER);
-        e.setText(String.valueOf(get.getAsInt()));
-        e.addTextChangedListener(new TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence s, int a, int b, int c) {
-            }
-
-            @Override
-            public void onTextChanged(CharSequence s, int a, int b, int c) {
-            }
-
-            @Override
-            public void afterTextChanged(Editable s) {
-                try {
-                    int v = Integer.parseInt(s.toString().trim());
-                    set.accept(Math.max(min, Math.min(max, v)));
-                } catch (NumberFormatException ignored) {
-                }
-            }
-        });
-        minus.setOnClickListener(v -> e.setText(String.valueOf(Math.max(min, get.getAsInt() - 1))));
-        plus.setOnClickListener(v -> e.setText(String.valueOf(Math.min(max, get.getAsInt() + 1))));
-        r.addView(minus, Ui.lp(dp(52), Ui.WRAP));
-        r.addView(e, Ui.margins(Ui.lp(0, Ui.WRAP, 1), this, 6, 0, 6, 0));
-        r.addView(plus, Ui.lp(dp(52), Ui.WRAP));
-        k.addView(r, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 0, 0, 4));
-    }
-
-    private void toast(String s) {
-        Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+    private void pick(Intent i, int req) {
+        try {
+            startActivityForResult(i, req);
+        } catch (android.content.ActivityNotFoundException e) {
+            say("This phone has no file picker");
+        }
     }
 
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
         if (req == REQ_LOGIN) {
-            showLogins();
+            refreshLogins.run();
             String key = res == RESULT_OK && data != null ? data.getStringExtra(LoginActivity.EXTRA_SITE) : null;
             if (key != null) {
                 int n = mgr.retryAfterLogin(Site.byKey(key));
-                toast("Signed in to " + Site.byKey(key).name + (n > 0 ? " · retrying " + n + " failed" : ""));
+                say("Signed in to " + Site.byKey(key).name + (n > 0 ? ". Retrying " + n + (n == 1 ? " download." : " downloads.") : ""));
             }
             return;
         }
@@ -462,20 +488,18 @@ public final class SettingsActivity extends Activity {
         Uri uri = data.getData();
         if (req == REQ_TREE) {
             try {
-                getContentResolver().takePersistableUriPermission(uri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
             } catch (SecurityException ignored) {
             }
-            mgr.setDest(uri.toString());
-            destValue.setText(Storage.label(uri.toString()));
+            setDest(uri.toString());
         } else if (req == REQ_COOKIES) {
             try {
                 File f = Storage.importFile(this, uri, "cookies.txt");
                 o.cookiesPath = f.getAbsolutePath();
-                cookiesValue.setText("cookies.txt loaded");
-                toast("Cookies loaded");
+                if (cookiesRow != null) cookiesRow.set("Loaded");
+                say("Cookies loaded");
             } catch (Exception e) {
-                toast("Couldn't read that file: " + e.getMessage());
+                say("Couldn't read that file: " + e.getMessage());
             }
         }
     }

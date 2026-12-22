@@ -79,78 +79,121 @@ def share(url):
     time.sleep(2)
 
 
-def swipe_up():
+def swipe_up(frm=.75, to=.3):
     w, h = map(int, re.search(r"(\d+)x(\d+)", adb("shell", "wm", "size")).groups())
-    adb("shell", "input", "swipe", str(w // 2), str(int(h * .75)), str(w // 2), str(int(h * .3)), "300")
+    adb("shell", "input", "swipe", str(w // 2), str(int(h * frm)), str(w // 2), str(int(h * to)), "300")
     time.sleep(1)
+
+
+def back():
+    adb("shell", "input", "keyevent", "BACK")
+    time.sleep(1.2)
+
+
+def launch(activity="MainActivity", *extra):
+    adb("shell", "am", "start", "-n", f"{PKG}/.{activity}", *extra)
+    time.sleep(2.5)
+
+
+def group(name):
+    """Opens one group on the Options screen."""
+    for _ in range(4):
+        if tap(rf"^{name}$", 1):
+            return True
+        swipe_up()
+    return False
+
+
+def tap_row(pat, desc):
+    """Presses the button called desc on the row whose text matches pat."""
+    ns = nodes()
+    rows = [b for t, b, _ in ns if re.search(pat, t)]
+    for r in rows:
+        for t, b, _ in ns:
+            if re.search(desc, t) and b[1] < r[3] + 60 and b[3] > r[1] - 60:
+                adb("shell", "input", "tap", str((b[0] + b[2]) // 2), str((b[1] + b[3]) // 2))
+                time.sleep(1.5)
+                return True
+    return False
 
 
 adb("shell", "pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS")
 adb("logcat", "-c")
 adb("shell", "settings", "put", "global", "hide_error_dialogs", "1")
-adb("shell", "am", "start", "-n", f"{PKG}/.MainActivity")
-ok = check("engine starts", find(r"FFmpeg ready", 180))
-shot("main")
+launch()
+shot("first_start")
+for _ in range(60):
+    if find(r"^Downloads$", 1) and not find(r"^Getting ready", 0):
+        break
+    time.sleep(2)
+ok = check("engine starts", find(r"Nothing downloaded yet", 5))
+shot("home_empty")
 if not ok:
     open("shots/log.txt", "w").write(adb("logcat", "-d")[-400000:])
     sys.exit(1)
 
-# ── update yt-dlp first, like the app advises
-tap(r"Options")
-for _ in range(25):
-    if find(r"^yt-dlp engine$", 0):
-        break
-    swipe_up()
-check("update yt-dlp (or say why not)", tap(r"^Update$", 3) and find(r"updated to|already up to date|limits how often", 120))
-adb("shell", "input", "keyevent", "BACK")
+# ── look at the home sheets
+check("quality sheet", tap(r"^Quality$") and find(r"^1080p$", 5))
+shot("sheet_quality")
+tap(r"^1080p$")
+check("quality changed", find(r"^1080p, MP4$", 5))
+tap(r"^Audio$")
+check("audio mode", find(r"^MP3$", 5))
+tap(r"^Video$")
+tap(r"^Quality$")
+tap(r"^Best$")
+
+# ── options, with yt-dlp updated first like the app advises
+tap(r"^Options$")
+shot("options")
+check("update group opens", group("Updates and about"))
+shot("options_about")
+check("update yt-dlp (or say why not)", tap(r"^Update yt-dlp$", 3) and find(r"updated to|already up to date|limits how often", 120))
+for g in ("Video", "Audio", "Saving files", "Speed and network", "Accent colour"):
+    launch("MainActivity")
+    tap(r"^Options$")
+    check("options: " + g, group(g))
+    time.sleep(1)
+    shot("options_" + g.replace(" ", "_"))
+    back()
 
 # ── a site that wants a login
 share("https://www.instagram.com/reel/DAbCdEfGhIj/")
-tap(r"Video  ·")
-got = find(r"wants you to sign in|No video found|isn't available|refused|blocked|slow down|update", 120)
+shot("share_sheet")
+tap(r"^Video$")
+got = find(r"wants you to sign in|No video found|isn't available|refused|blocked|slow down|pdate", 120)
 print("instagram said:", got)
 shot("problem_dialog")
-check("problem dialog explains the failure", got)
-check("dialog offers sign-in", find(r"^Sign in to Instagram$", 5))
+check("problem sheet explains the failure", got)
+tap(r"^How to fix$", 1)
+check("sheet offers sign-in", find(r"^Sign in to Instagram$", 5))
 tap(r"^Sign in to Instagram$")
 check("sign-in page opens", find(r"instagram\.com", 30))
 time.sleep(12)
 shot("login_page")
-tap(r"^I'm signed in$|^Reload$")
-time.sleep(5)
-if find(r"didn't load", 2):          # Instagram refuses data-centre networks; use the import path's warning instead
+if find(r"didn't load", 2):          # Instagram refuses data-centre networks
     print("instagram login page refused this network", flush=True)
-    adb("shell", "input", "keyevent", "BACK")
-    BLOCKED = True
+    tap(r"^Close$")
 else:
-    BLOCKED = False
-if BLOCKED:
-    if find(r"wants you to sign in", 3):
-        tap(r"^Close$")
-if not BLOCKED:
+    tap(r"^I'm signed in$")
     check("warns when not signed in", find(r"Not signed in yet", 10))
     shot("not_signed_in")
-    tap(r"(?i)^save anyway$")
-    check("login saved and download retried", find(r"retrying|Your Instagram login|Failed|Fetching", 30))
+    tap(r"^Save anyway$")
+    check("login saved and download retried", find(r"Retrying|Your Instagram login|Reading|failed|wants you", 30))
     time.sleep(25)
     shot("after_retry")
     if find(r"Technical details", 2):
-        tap(r"^Close$")
+        back()
 
 # ── a complete sign-in on a public practice site (its demo account is printed on the page)
 share("https://the-internet.herokuapp.com/login")
-tap(r"Video  ·")
-check("practice link fails with advice", find(r"How to fix", 90))
-tap(r"^Clear finished$")
-for _ in range(4):
-    if find(r"herokuapp", 2) and find(r"^⋯$", 2):
-        break
-    swipe_up()
-cards = [b for t, b, _ in nodes() if "herokuapp" in t]
-dots = [b for t, b, _ in nodes() if t == "⋯" and cards and b[1] > cards[0][1]]
-if dots:
-    adb("shell", "input", "tap", str((dots[0][0] + dots[0][2]) // 2), str((dots[0][1] + dots[0][3]) // 2))
-    time.sleep(1.5)
+tap(r"^Video$")
+check("practice link fails with advice", find(r"^How to fix$", 90))
+if find(r"Technical details", 2):
+    back()
+swipe_up()
+check("open item menu", tap(r"herokuapp", 5))
+shot("item_sheet_error")
 check("menu offers sign-in", tap(r"^Sign in to herokuapp"))
 check("practice login page shows", find(r"^Login Page$", 40))
 for k, word in enumerate(("tomsmith", "SuperSecretPassword\\!")):
@@ -164,72 +207,141 @@ for k, word in enumerate(("tomsmith", "SuperSecretPassword\\!")):
 adb("shell", "input", "keyevent", "66")
 check("signed in on the site", find(r"Secure Area", 25))
 shot("practice_signed_in")
-tap(r"^I'm signed in$")
-check("app confirms sign-in", find(r"1 active|How to fix", 20))
+tap(r"^I'm signed in$|^Save login$")
+check("app confirms sign-in", find(r"Signed in to herokuapp|downloading|How to fix", 20))
+time.sleep(12)
+
+# ── undo
+check("remove an item", tap(r"herokuapp", 5) and tap(r"^Remove from the list$"))
+shot("undo")
+check("undo brings it back", tap(r"^Undo$", 4) and find(r"herokuapp", 5))
 
 # ── download a real video, then crop it
-share("https://www.w3schools.com/html/mov_bbb.mp4")
-tap(r"Video  ·")
-check("download finishes", find(r"1 done", 120))
+launch()
+swipe_up(.35, .85)
+tap(r"Paste a link")
+adb("shell", "input", "text", "https://www.w3schools.com/html/mov_bbb.mp4")
+time.sleep(1)
+shot("link_typed")
+check("download button", tap(r"^Download$", 5))
+check("download finishes", find(r"^Open$", 120))
+time.sleep(2)
 shot("downloaded")
-for _ in range(5):
-    if find(r"^Share$", 1):
-        break
-    swipe_up()
-rows = [b for t, b, _ in nodes() if t == "Share"]
-more = [b for t, b, _ in nodes() if t == "⋯"]
-target = next((m for m in more for r in rows if abs(m[1] - r[1]) < 20), None)
-if target:
-    adb("shell", "input", "tap", str((target[0] + target[2]) // 2), str((target[1] + target[3]) // 2))
-    time.sleep(1.5)
-check("crop entry in menu", tap(r"Crop / trim"))
-check("video loads in editor", find(r"Result: 0:", 60))
-time.sleep(6)
-shot("editor")
-check("open crop", tap(r"Crop / change shape"))
+check("item menu", tap(r"mov_bbb", 5))
+shot("item_sheet_done")
+check("edit entry in menu", tap(r"^Crop, trim or convert$"))
+check("video loads in editor", find(r"^Makes MP3, 0:10", 60))
+time.sleep(8)
+shot("editor_trim")
+tap(r"^Cut out a middle part$")
+check("middle cut", find(r"^Remove from$", 5))
+shot("editor_cut")
+tap(r"^Reset$")
+tap(r"^Adjust$")
+shot("editor_adjust")
+tap(r"^Format$")
+shot("editor_format")
+tap(r"^Convert to$")
+shot("editor_format_sheet")
+back()
+tap(r"^Tags$")
+shot("editor_tags")
+tap(r"^Files$")
+shot("editor_files")
+check("open crop", tap(r"^Crop$"))
 time.sleep(4)
 shot("crop_free")
 check("pick 9:16", tap(r"^9:16$"))
 shot("crop_9_16")
-f = find(r"^\d+ × \d+", 5)
-print("size shown:", f)
+print("size shown:", find(r"^\d+ × \d+", 5))
+tap(r"^Custom$")
+shot("crop_custom")
+back()
+if find(r"^Apply$", 1):
+    back()
 tap(r"^Done$")
-check("editor shows crop", find(r"Cropped to 9:16", 10))
-check("switched to video output", find(r"Result: .*\.mp4", 5))
+check("switched to video, size shown", find(r"^Makes MP4, .* × ", 10))
 time.sleep(3)
+tap(r"^Trim$")
 shot("editor_cropped")
-check("convert", tap(r"Convert$"))
-check("crop saved", find(r"1 done", 120))
+check("convert", tap(r"^Convert$"))
+time.sleep(.3)
+shot("converting")
+check("crop saved", find(r"^Saved$", 120))
 shot("converted")
+back()
+back()
 adb("shell", "mkdir", "-p", "/sdcard/x")
-files = adb("shell", "ls", "/sdcard/Download/yt-dlp\\ Studio/")
-print("files:", files)
+print("files:", adb("shell", "ls", "/sdcard/Download/yt-dlp\\ Studio/"))
 os.makedirs("out", exist_ok=True)
 print(adb("pull", "/sdcard/Download/yt-dlp Studio", "out"))
 
 # ── saved logins screen
 adb("shell", "am", "force-stop", PKG)
-adb("shell", "am", "start", "-n", f"{PKG}/.MainActivity")
-time.sleep(4)
+launch()
+time.sleep(3)
 check("no old-error popup on launch", not find(r"Technical details", 3))
-shot("relaunch")
-tap(r"Options")
-for _ in range(25):
-    if find(r"Sign in to a website", 0):
-        break
-    swipe_up()
-shot("logins")
+tap(r"^Options$")
+check("logins group", group("Website logins"))
 check("saved login listed", find(r"^herokuapp.com$|^Instagram$", 3))
+shot("logins")
 adb("root")
 time.sleep(4)
 jar = adb("shell", "cat", f"/data/data/{PKG}/no_backup/logins/herokuapp.com.txt")
 check("session cookie captured", "rack.session" in jar and jar.startswith("# Netscape"))
-left = adb("shell", "ls", f"/data/data/{PKG}/no_backup/work")
-check("no cookie copies left behind", ".cookies" not in left)
+check("no cookie copies left behind", ".cookies" not in adb("shell", "ls", f"/data/data/{PKG}/no_backup/work"))
 while tap(r"^Sign out$", 3):
     pass
-check("sign out works", find(r"No saved logins", 8))
+check("sign out works", find(r"^No saved logins$", 8))
 check("sign-out deletes the file", "herokuapp" not in adb("shell", "ls", f"/data/data/{PKG}/no_backup/logins"))
+
+# ── every state a download can be in, by writing the saved queue directly
+def job(i, title, status, pct=0, size="", err="", mode="video"):
+    return dict(id=f"demo{i}", url=f"https://www.youtube.com/watch?v=demo000000{i}", title=title, status=status, progress=pct, size=size, error=err,
+                thumb="", opts=dict(mode=mode, quality="1080p"), outputs=[[title, "content://x/1", "video/mp4"]] if status in ("DONE", "PARTIAL") else [])
+import json, html
+jobs = [job(0, "Sunrise hike above the clouds, full route with map", "DONE", 100, "412 MB"),
+        job(1, "Sailing across the bay in light wind", "PAUSED", 63),
+        job(2, "City at night, four hours of rain sounds", "ERROR", 0, "", "ERROR: [youtube] demo: Sign in to confirm your age. This video may be inappropriate for some users. Use --cookies"),
+        job(3, "Spring walk", "DONE", 100, "8.4 MB", mode="audio"),
+        job(4, "Evening on the coast, episodes 1 to 12", "PARTIAL", 100, "1.9 GB", "ERROR: item 7 unavailable")]
+adb("shell", "am", "force-stop", PKG)
+xml = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map><string name=\"jobs\">" + html.escape(json.dumps(jobs)) + "</string></map>"
+open("studio.xml", "w").write(xml)
+base = f"/data/data/{PKG}"
+own = adb("shell", "stat", "-c", "%u:%g", base).strip()
+adb("push", "studio.xml", f"{base}/shared_prefs/studio.xml")
+adb("shell", "mkdir", "-p", f"{base}/cache/thumbs")
+for i in range(5):
+    adb("push", f"ci/art/{i}.jpg", f"{base}/cache/thumbs/demo{i}.jpg")
+adb("shell", "chown", "-R", own, f"{base}/shared_prefs", f"{base}/cache/thumbs")
+adb("shell", "restorecon", "-R", base)
+launch()
+time.sleep(4)
+check("saved queue loads", find(r"Sailing across", 10))
+shot("queue_states")
+swipe_up()
+shot("queue_states_2")
+tap(r"^Queue actions$")
+shot("queue_sheet")
+back()
+tap(r"City at night")
+tap(r"^What went wrong$")
+shot("problem_login")
+back()
+# small, short phone
+adb("shell", "wm", "size", "720x1280")
+adb("shell", "wm", "density", "320")
+time.sleep(3)
+launch()
+shot("small_home")
+launch("EditorActivity", "--esal", "uris", f"file:///sdcard/Download/yt-dlp\\ Studio/mov_bbb.mp4")
+time.sleep(8)
+shot("small_editor")
+tap(r"^Adjust$")
+shot("small_editor_adjust")
+adb("shell", "wm", "size", "reset")
+adb("shell", "wm", "density", "reset")
 
 crash = adb("logcat", "-d", "-b", "crash")
 check("no crashes", PKG not in crash)

@@ -1,9 +1,8 @@
 package com.ytdlpstudio;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Intent;
-import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -15,24 +14,14 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.OpenableColumns;
-import android.text.Editable;
 import android.text.TextUtils;
-import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
-import android.widget.AdapterView;
-import android.widget.Button;
-import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ProgressBar;
 import android.widget.ScrollView;
-import android.widget.SeekBar;
-import android.widget.Spinner;
-import android.widget.Switch;
 import android.widget.TextView;
-import android.widget.Toast;
 import android.widget.VideoView;
 
 import java.io.File;
@@ -40,10 +29,8 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -52,23 +39,31 @@ import java.util.function.Supplier;
 public final class EditorActivity extends Activity {
     static final String EXTRA_URIS = "uris";
     private static final int REQ_FILES = 31, REQ_COVER = 32, REQ_TREE = 33;
-    private static final String[] BITRATES = {"Best (VBR)", "320k", "256k", "192k", "160k", "128k", "96k", "64k"};
+    private static final String[] RATES_L = {"Best", "320 kbps", "256 kbps", "192 kbps", "160 kbps", "128 kbps", "96 kbps", "64 kbps"};
+    private static final String[] RATES_V = {"Best (VBR)", "320k", "256k", "192k", "160k", "128k", "96k", "64k"};
+    private static final int TRIM = 0, CROP = 1, ADJUST = 2, FORMAT = 3, TAGS = 4, FILES = 5;
+    private static final String[] TOOLS = {"Trim", "Crop", "Adjust", "Format", "Tags", "Files"};
+    private static final int[] TOOL_ICONS = {R.drawable.ic_scissors, R.drawable.ic_crop, R.drawable.ic_sliders_horizontal, R.drawable.ic_film, R.drawable.ic_tag, R.drawable.ic_files};
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final List<Item> items = new ArrayList<>();
-    private final Map<String, EditText> fields = new HashMap<>();
     private final EditEngine.EditOpts o = new EditEngine.EditOpts();
     private DownloadManager mgr;
-    private LinearLayout fileList;
-    private TextView emptyFiles, status, destValue, coverValue, timeLbl, resultLbl, placeholder;
-    private Button go, playBtn, cropBtn;
+    private LinearLayout split, controls, toolbar, panel, fileList;
+    private ScrollView panelScroll;
+    private FrameLayout stage;
+    private TextView result, name, timeNow, timeEnd, placeholder, convertPct, convertWhat;
+    private View work, blank, convertBox;
+    private ImageView playBtn;
+    private Btn go;
     private CropView cropMask;
-    private Spinner formatSpin;
     private VideoView video;
     private ImageView cover;
+    private ThumbView convertArt;
     private TimelineView timeline;
     private MediaPlayer mp;
-    private boolean keptOnly = true, loadingTrim, playing;
+    private int tool = TRIM;
+    private boolean keptOnly = true, playing;
     private long lastSeek;
     private volatile boolean running, stopRequested;
     private volatile Item current, converting;
@@ -79,9 +74,10 @@ public final class EditorActivity extends Activity {
         String name;
         File local;
         EditEngine.MediaInfo info;
-        String state = "Reading…", start = "", end = "", cutFrom = "", cutTo = "";
+        String state = "Reading", start = "", end = "", cutFrom = "", cutTo = "";
         double pct, pos;
-        boolean done, failed, assetsStarted;
+        /** failed: can't be read at all. problem: the last conversion didn't work, but it can be tried again. */
+        boolean done, failed, problem, assetsStarted;
         CropDialog.Crop crop;
         float[] peaks;
         final List<double[]> thumbT = new ArrayList<>();
@@ -89,9 +85,8 @@ public final class EditorActivity extends Activity {
         Bitmap coverArt;
         final List<String[]> outputs = new ArrayList<>();
         LinearLayout row;
-        TextView title, sub;
-        ProgressBar bar;
-        Button open, share, remove;
+        TextView sub;
+        ThumbView art;
     }
 
     @Override
@@ -130,7 +125,7 @@ public final class EditorActivity extends Activity {
     }
 
     private void toast(String s) {
-        Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+        Snack.show(this, s);
     }
 
     private void handleIntent(Intent in) {
@@ -154,75 +149,62 @@ public final class EditorActivity extends Activity {
         LinearLayout root = Ui.column(this);
         root.setBackgroundColor(Ui.BG);
         LinearLayout bar = Ui.row(this);
-        bar.setBackgroundColor(Ui.PANEL);
-        bar.setPadding(dp(8), dp(10), dp(16), dp(10));
-        Button back = Ui.button(this, "‹  Back", false);
+        bar.setPadding(dp(6), dp(6), dp(14), dp(6));
+        View back = Ui.iconButton(this, R.drawable.ic_chevron_left, "Back");
         back.setOnClickListener(v -> finish());
         bar.addView(back);
         LinearLayout tt = Ui.column(this);
-        tt.setPadding(dp(14), 0, 0, 0);
-        tt.addView(Ui.text(this, "✂  Convert & Edit", 19, Ui.FG, true));
-        tt.addView(Ui.text(this, "Preview · crop · trim · cut · speed · convert", 12, Ui.MUTED, false));
-        bar.addView(tt, Ui.lp(0, Ui.WRAP, 1));
+        name = Ui.text(this, "Edit and convert", 17, Ui.FG, true);
+        Form.ellipsize(name, 1);
+        tt.addView(name);
+        result = Ui.text(this, "", 13, Ui.MUTED, false);
+        Form.ellipsize(result, 1);
+        result.setPadding(0, dp(3), 0, 0);
+        tt.addView(result);
+        bar.addView(tt, Ui.margins(Ui.lp(0, Ui.WRAP, 1), this, 4, 0, 10, 0));
+        go = new Btn(this, "Convert", 0, Btn.PRIMARY).small();
+        go.setOnClickListener(v -> {
+            if (running) stopConverting();
+            else startConverting();
+        });
+        bar.addView(go, Ui.lp(Ui.WRAP, dp(40)));
         root.addView(bar);
 
-        ScrollView sv = new ScrollView(this);
-        LinearLayout c = Ui.column(this);
-        c.setPadding(dp(14), dp(12), dp(14), dp(24));
-        sv.addView(c);
-        root.addView(sv, Ui.lp(Ui.MATCH, 0, 1));
+        FrameLayout both = new FrameLayout(this);
+        root.addView(both, Ui.lp(Ui.MATCH, 0, 1));
+        LinearLayout em = Ui.empty(this, R.drawable.ic_scissors, "Edit a video or song", "Trim, crop, change speed and volume, or turn a video into an MP3. Your original file isn't touched.");
+        Btn choose = new Btn(this, "Choose files", R.drawable.ic_folder_open, Btn.PRIMARY);
+        choose.setOnClickListener(v -> pickFiles());
+        em.addView(choose, Ui.margins(Ui.lp(Ui.WRAP, dp(50)), this, 0, 22, 0, 0));
+        blank = em;
+        both.addView(em, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
 
-        // ── preview
-        LinearLayout k = Ui.card(this);
-        k.setPadding(dp(10), dp(10), dp(10), dp(12));
-        c.addView(k, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 0, 0, 12));
-        FrameLayout stage = new FrameLayout(this);
-        stage.setBackground(Ui.round(this, 0xFF05070B, 12));
-        video = new VideoView(this);
-        stage.addView(video, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH, Gravity.CENTER));
-        cropMask = new CropView(this, false);
-        cropMask.rect = null;
-        stage.addView(cropMask, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH, Gravity.CENTER));
-        cover = new ImageView(this);
-        cover.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        cover.setVisibility(View.GONE);
-        stage.addView(cover, new FrameLayout.LayoutParams(dp(170), dp(170), Gravity.CENTER));
-        placeholder = Ui.text(this, "Add a file to preview it here", 14, Ui.DIM, false);
-        placeholder.setGravity(Gravity.CENTER);
-        stage.addView(placeholder, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH, Gravity.CENTER));
-        stage.setOnClickListener(v -> togglePlay());
-        k.addView(stage, Ui.lp(Ui.MATCH, dp(220)));
-        video.setOnPreparedListener(p -> {
-            mp = p;
-            Item it = current;
-            if (it != null) seek(it.pos, true);
-        });
-        video.setOnCompletionListener(p -> {
-            playing = false;
-            playBtn.setText("▶");
-        });
-        video.setOnErrorListener((p, what, extra) -> {
-            placeholder.setText("This phone can't preview this format —\nediting and converting still work.");
-            placeholder.setVisibility(View.VISIBLE);
-            playing = false;
-            return true;
-        });
+        split = new LinearLayout(this);
+        work = split;
+        both.addView(split, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+        split.addView(buildStage());
+        controls = Ui.column(this);
+        split.addView(controls);
 
+        // playback
         LinearLayout tr = Ui.row(this);
-        Button back5 = Ui.button(this, "−5s", false);
-        back5.setOnClickListener(v -> nudge(-5));
-        playBtn = Ui.button(this, "▶", true);
+        tr.setPadding(dp(20), dp(4), dp(20), dp(4));
+        timeNow = Ui.text(this, "0:00.00", 14, Ui.FG, true);
+        tr.addView(timeNow, Ui.lp(0, Ui.WRAP, 1));
+        View b5 = Ui.iconButton(this, R.drawable.ic_rotate_ccw, "Back 5 seconds");
+        b5.setOnClickListener(v -> nudge(-5));
+        tr.addView(b5);
+        playBtn = Ui.iconButton(this, R.drawable.ic_play, "Play");
+        playBtn.setBackground(Ui.ripple(this, Ui.RAISED, 23));
         playBtn.setOnClickListener(v -> togglePlay());
-        Button fwd5 = Ui.button(this, "+5s", false);
-        fwd5.setOnClickListener(v -> nudge(5));
-        tr.addView(back5, Ui.margins(Ui.lp(dp(56), Ui.WRAP), this, 0, 0, 6, 0));
-        tr.addView(playBtn, Ui.margins(Ui.lp(dp(64), Ui.WRAP), this, 0, 0, 6, 0));
-        tr.addView(fwd5, Ui.margins(Ui.lp(dp(56), Ui.WRAP), this, 0, 0, 10, 0));
-        timeLbl = Ui.text(this, "0:00.00 / 0:00.00", 13.5f, Ui.FG, true);
-        timeLbl.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
-        timeLbl.setGravity(Gravity.END);
-        tr.addView(timeLbl, Ui.lp(0, Ui.WRAP, 1));
-        k.addView(tr, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 8, 0, 0));
+        tr.addView(playBtn, Ui.margins(Ui.lp(dp(46), dp(46)), this, 8, 0, 8, 0));
+        View f5 = Ui.iconButton(this, R.drawable.ic_rotate_cw, "Forward 5 seconds");
+        f5.setOnClickListener(v -> nudge(5));
+        tr.addView(f5);
+        timeEnd = Ui.text(this, "0:00.00", 14, Ui.MUTED, false);
+        timeEnd.setGravity(Gravity.END);
+        tr.addView(timeEnd, Ui.lp(0, Ui.WRAP, 1));
+        controls.addView(tr);
 
         timeline = new TimelineView(this);
         timeline.setListener(new TimelineView.Listener() {
@@ -241,329 +223,407 @@ public final class EditorActivity extends Activity {
 
             @Override
             public void onMark(String kind, double t) {
-                String key = kind.equals("cutA") ? "cutFrom" : kind.equals("cutB") ? "cutTo" : kind;
-                EditText e = fields.get(key);
-                if (e != null) e.setText(fmtMark(key, t));
+                setMark(kind.equals("cutA") ? "cutFrom" : kind.equals("cutB") ? "cutTo" : kind, t);
+                if (tool == TRIM) syncTiles();
             }
         });
-        k.addView(timeline, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 10, 0, 0));
+        controls.addView(timeline, Ui.lp(Ui.MATCH, Ui.WRAP));
 
-        LinearLayout mk = Ui.row(this);
-        String[][] marks = {{"[ Start", "start"}, {"End ]", "end"}, {"✂ From", "cutFrom"}, {"✂ To", "cutTo"}};
-        for (String[] m : marks) {
-            Button b = Ui.button(this, m[0], false);
-            b.setPadding(dp(8), 0, dp(8), 0);
-            b.setOnClickListener(v -> markHere(m[1]));
-            mk.addView(b, Ui.margins(Ui.lp(0, Ui.WRAP, 1), this, 0, 0, 4, 0));
-        }
-        Button clr = Ui.button(this, "Clear", false);
-        clr.setPadding(dp(8), 0, dp(8), 0);
-        clr.setOnClickListener(v -> {
-            for (String key : new String[]{"start", "end", "cutFrom", "cutTo"}) {
-                EditText e = fields.get(key);
-                if (e != null) e.setText("");
-            }
-        });
-        mk.addView(clr, Ui.lp(0, Ui.WRAP, 1));
-        k.addView(mk, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 8, 0, 0));
+        panelScroll = new ScrollView(this);
+        panelScroll.setVerticalScrollBarEnabled(false);
+        panel = Ui.column(this);
+        panel.setPadding(0, dp(6), 0, dp(10));
+        panelScroll.addView(panel);
+        controls.addView(panelScroll);
 
-        cropBtn = Ui.button(this, "", false);
-        cropBtn.setOnClickListener(v -> openCrop());
-        k.addView(cropBtn, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 8, 0, 0));
-
-        LinearLayout tf = Ui.row(this);
-        tf.addView(trimField("start", "Start"), Ui.margins(Ui.lp(0, Ui.WRAP, 1), this, 0, 0, 4, 0));
-        tf.addView(trimField("end", "End"), Ui.margins(Ui.lp(0, Ui.WRAP, 1), this, 0, 0, 4, 0));
-        tf.addView(trimField("cutFrom", "Cut from"), Ui.margins(Ui.lp(0, Ui.WRAP, 1), this, 0, 0, 4, 0));
-        tf.addView(trimField("cutTo", "Cut to"), Ui.lp(0, Ui.WRAP, 1));
-        k.addView(tf, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 8, 0, 0));
-        LinearLayout opt = Ui.row(this);
-        resultLbl = Ui.text(this, "", 12.5f, Ui.MUTED, false);
-        opt.addView(resultLbl, Ui.lp(0, Ui.WRAP, 1));
-        Switch ko = new Switch(this);
-        Ui.tintSwitch(ko);
-        ko.setText("Play kept part  ");
-        ko.setTextSize(12.5f);
-        ko.setChecked(true);
-        ko.setOnCheckedChangeListener((b2, v) -> keptOnly = v);
-        opt.addView(ko);
-        k.addView(opt, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 8, 0, 0));
-        toggle(k, "Fast lossless cut", "No re-encoding: instant, but cuts snap to keyframes and other edits are ignored",
-                () -> o.fastCopy, v -> o.fastCopy = v);
-
-        // ── files
-        k = section(c, "Files");
         fileList = Ui.column(this);
-        k.addView(fileList);
-        emptyFiles = Ui.text(this, "No files yet. Add videos or songs, share them to yt-dlp Studio from your gallery, "
-                + "or tap ⋯ → Convert / edit on a finished download.", 13, Ui.DIM, false);
-        emptyFiles.setPadding(0, 0, 0, dp(8));
-        fileList.addView(emptyFiles);
-        LinearLayout fb = Ui.row(this);
-        Button add = Ui.button(this, "＋  Add files", true);
-        add.setOnClickListener(v -> pickFiles());
-        Button clear = Ui.button(this, "Clear", false);
-        clear.setOnClickListener(v -> clearFiles());
-        fb.addView(add, Ui.margins(Ui.lp(0, Ui.WRAP, 1), this, 0, 0, 6, 0));
-        fb.addView(clear);
-        k.addView(fb, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 6, 0, 0));
-        note(k, "Tap a file to preview and trim it. Each file keeps its own trim points.");
-
-        // ── output
-        k = section(c, "Output");
-        String[] fmtLabels = new String[EditEngine.FORMATS.length], fmtKeys = new String[EditEngine.FORMATS.length];
-        for (int i = 0; i < fmtKeys.length; i++) {
-            fmtKeys[i] = EditEngine.FORMATS[i][0];
-            fmtLabels[i] = EditEngine.FORMATS[i][1];
+        controls.addView(Ui.line(this));
+        toolbar = Ui.row(this);
+        toolbar.setPadding(dp(4), dp(4), dp(4), dp(4));
+        for (int i = 0; i < TOOLS.length; i++) {
+            int n = i;
+            LinearLayout t = Ui.column(this);
+            t.setGravity(Gravity.CENTER);
+            t.setBackground(Ui.ripple(this, 0, 12));
+            t.addView(Ui.icon(this, TOOL_ICONS[i], Ui.MUTED, 22));
+            TextView l = Ui.text(this, TOOLS[i], 12, Ui.MUTED, true);
+            l.setPadding(0, dp(5), 0, 0);
+            t.addView(l);
+            t.setOnClickListener(v -> {
+                Ui.tick(v);
+                if (n == CROP) openCrop();
+                else openTool(n);
+            });
+            Ui.press(t);
+            toolbar.addView(t, Ui.lp(0, dp(56), 1));
         }
-        formatSpin = spinner(k, "Convert to", fmtLabels, fmtKeys, () -> o.format, v -> o.format = v);
-        spinner(k, "Audio quality", BITRATES, null, () -> o.aBitrate, v -> o.aBitrate = v);
-        spinner(k, "Sample rate", new String[]{"Original", "48000", "44100", "32000", "22050"}, null, () -> o.aRate, v -> o.aRate = v);
-        spinner(k, "Channels", new String[]{"Original", "Stereo", "Mono"}, null, () -> o.aChannels, v -> o.aChannels = v);
-        slider(k, "Video quality (CRF · lower = better)", 0, 51, 1, "", () -> o.crf, v -> o.crf = v, true);
-        spinner(k, "Video speed preset", new String[]{"ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow"},
-                null, () -> o.preset, v -> o.preset = v);
-        note(k, "When nothing changes the picture (e.g. MKV → MP4) the video is copied untouched — instant and lossless.");
-
-        // ── effects
-        k = section(c, "Effects");
-        slider(k, "Volume", -30, 30, 0.5, "dB", () -> o.volume, v -> o.volume = v, false);
-        slider(k, "Speed", 0.25, 4, 0.05, "×", () -> o.speed, v -> o.speed = v, false);
-        slider(k, "Fade in", 0, 15, 0.1, "s", () -> o.fadeIn, v -> o.fadeIn = v, false);
-        slider(k, "Fade out", 0, 15, 0.1, "s", () -> o.fadeOut, v -> o.fadeOut = v, false);
-        toggle(k, "Normalise loudness", "EBU R128 −16 LUFS — every file plays at a similar volume",
-                () -> o.normalize, v -> o.normalize = v);
-
-        // ── video
-        k = section(c, "Video");
-        spinner(k, "Resize to height", new String[]{"Original", "2160", "1920", "1440", "1350", "1080", "720", "480", "360", "240"}, null,
-                () -> o.vHeight, v -> o.vHeight = v);
-        spinner(k, "Frame rate", new String[]{"Original", "60", "50", "30", "25", "24", "15"}, null, () -> o.vFps, v -> o.vFps = v);
-        String[] rot = EditEngine.ROTATE.keySet().toArray(new String[0]);
-        spinner(k, "Rotate / flip", rot, null, () -> o.rotate, v -> o.rotate = v);
-        toggle(k, "Remove audio", "Silent video", () -> o.mute, v -> o.mute = v);
-        slider(k, "GIF width", 120, 1280, 10, "px", () -> o.gifWidth, v -> o.gifWidth = v, true);
-        slider(k, "GIF frame rate", 4, 30, 1, "fps", () -> o.gifFps, v -> o.gifFps = v, true);
-
-        // ── tags
-        k = section(c, "Tags & cover");
-        text(k, "title", "Title", "leave blank to keep each file's own", () -> o.title, v -> o.title = v);
-        text(k, "artist", "Artist", "", () -> o.artist, v -> o.artist = v);
-        text(k, "album", "Album", "", () -> o.album, v -> o.album = v);
-        text(k, "date", "Year / date", "", () -> o.date, v -> o.date = v);
-        text(k, "genre", "Genre", "", () -> o.genre, v -> o.genre = v);
-        toggle(k, "Keep the file's other tags", null, () -> o.keepMeta, v -> o.keepMeta = v);
-        toggle(k, "Keep existing cover art", "mp3 / m4a / flac", () -> o.keepCover, v -> o.keepCover = v);
-        LinearLayout cr = Ui.row(this);
-        coverValue = Ui.text(this, "New cover image: none", 13, Ui.MUTED, false);
-        cr.addView(coverValue, Ui.lp(0, Ui.WRAP, 1));
-        Button pc = Ui.button(this, "Pick image", false);
-        pc.setOnClickListener(v -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                .addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), REQ_COVER));
-        pc.setOnLongClickListener(v -> {
-            o.cover = "";
-            coverValue.setText("New cover image: none");
-            return true;
-        });
-        cr.addView(pc);
-        k.addView(cr, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 6, 0, 0));
-
-        // ── save to
-        k = section(c, "Save to");
-        LinearLayout dr = Ui.row(this);
-        destValue = Ui.text(this, Storage.label(mgr.destUri), 14, Ui.FG, false);
-        dr.addView(destValue, Ui.lp(0, Ui.WRAP, 1));
-        Button ch = Ui.button(this, "Change", false);
-        ch.setOnClickListener(v -> {
-            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-            startActivityForResult(i, REQ_TREE);
-        });
-        dr.addView(ch);
-        k.addView(dr);
-        note(k, "Same folder as your downloads. Temporary copies are deleted after converting.");
-
-        // ── bottom bar
-        LinearLayout bb = Ui.row(this);
-        bb.setBackgroundColor(Ui.PANEL);
-        bb.setPadding(dp(14), dp(10), dp(14), dp(10));
-        status = Ui.text(this, "", 13, Ui.MUTED, false);
-        bb.addView(status, Ui.lp(0, Ui.WRAP, 1));
-        go = Ui.button(this, "▶  Convert", true);
-        go.setOnClickListener(v -> {
-            if (running) stopConverting();
-            else startConverting();
-        });
-        bb.addView(go);
-        root.addView(bb);
+        controls.addView(toolbar);
+        arrange(getResources().getConfiguration());
+        openTool(TRIM);
         updateStatus();
         updateResult();
         return root;
     }
 
-    private LinearLayout section(LinearLayout parent, String title) {
-        LinearLayout k = Ui.card(this);
-        k.addView(Ui.sectionTitle(this, title));
-        parent.addView(k, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 0, 0, 12));
-        return k;
-    }
+    private View buildStage() {
+        stage = new FrameLayout(this);
+        stage.setBackgroundColor(Ui.BLACK);
+        video = new VideoView(this);
+        stage.addView(video, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH, Gravity.CENTER));
+        cropMask = new CropView(this, false);
+        cropMask.rect = null;
+        stage.addView(cropMask, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH, Gravity.CENTER));
+        cover = new ImageView(this);
+        cover.setBackground(Ui.round(this, Ui.SURFACE, 12));
+        cover.setClipToOutline(true);
+        cover.setVisibility(View.GONE);
+        stage.addView(cover, new FrameLayout.LayoutParams(dp(150), dp(150), Gravity.CENTER));
+        placeholder = Ui.text(this, "", 14.5f, Ui.MUTED, false);
+        placeholder.setGravity(Gravity.CENTER);
+        placeholder.setPadding(dp(32), 0, dp(32), 0);
+        stage.addView(placeholder, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH, Gravity.CENTER));
 
-    private void label(LinearLayout k, String s) {
-        TextView t = Ui.text(this, s, 13, Ui.MUTED, false);
-        t.setPadding(dp(2), dp(6), 0, dp(4));
-        k.addView(t);
-    }
+        // while converting, the picture itself fills with colour
+        FrameLayout cb = new FrameLayout(this);
+        cb.setBackgroundColor(Ui.BLACK);
+        cb.setClickable(true);
+        convertArt = new ThumbView(this);
+        cb.addView(convertArt, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH, Gravity.CENTER));
+        LinearLayout ct = Ui.column(this);
+        ct.setGravity(Gravity.CENTER);
+        ct.setBackground(Ui.round(this, 0xCC0C0E10, 14));
+        ct.setPadding(dp(22), dp(14), dp(22), dp(14));
+        convertPct = Ui.text(this, "", 30, Ui.FG, true);
+        convertPct.setGravity(Gravity.CENTER);
+        ct.addView(convertPct);
+        convertWhat = Ui.text(this, "", 13.5f, Ui.MUTED, false);
+        convertWhat.setGravity(Gravity.CENTER);
+        convertWhat.setMaxWidth(dp(220));
+        Form.ellipsize(convertWhat, 1);
+        convertWhat.setPadding(0, dp(4), 0, 0);
+        ct.addView(convertWhat);
+        cb.addView(ct, new FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.CENTER));
+        cb.setVisibility(View.GONE);
+        convertBox = cb;
+        stage.addView(cb, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
 
-    private void note(LinearLayout k, String s) {
-        TextView t = Ui.text(this, s, 12, Ui.DIM, false);
-        t.setPadding(dp(2), dp(8), 0, 0);
-        k.addView(t);
-    }
-
-    private Spinner spinner(LinearLayout k, String label, String[] labels, String[] values, Supplier<String> get, Consumer<String> set) {
-        String[] vals = values == null ? labels : values;
-        label(k, label);
-        Spinner s = Ui.spinner(this, labels);
-        s.setSelection(Math.max(0, MainActivity.indexOf(vals, get.get())), false);
-        s.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
-                set.accept(vals[pos]);
-                refreshRows();
-                updateResult();
-            }
-
-            @Override
-            public void onNothingSelected(AdapterView<?> p) {
-            }
+        stage.setOnClickListener(v -> togglePlay());
+        video.setOnPreparedListener(p -> {
+            mp = p;
+            Item it = current;
+            if (it != null) seek(it.pos, true);
         });
-        k.addView(s, Ui.margins(Ui.lp(Ui.MATCH, dp(44)), this, 0, 0, 0, 4));
-        return s;
-    }
-
-    /** Label + live value + SeekBar; long-press the label to reset. */
-    private void slider(LinearLayout k, String label, double min, double max, double step, String unit,
-                        Supplier<String> get, Consumer<String> set, boolean integer) {
-        LinearLayout head = Ui.row(this);
-        head.setPadding(dp(2), dp(8), 0, 0);
-        TextView l = Ui.text(this, label, 13, Ui.MUTED, false);
-        head.addView(l, Ui.lp(0, Ui.WRAP, 1));
-        TextView val = Ui.text(this, "", 13.5f, Ui.FG, true);
-        head.addView(val);
-        k.addView(head);
-        SeekBar sb = new SeekBar(this);
-        int steps = (int) Math.round((max - min) / step);
-        sb.setMax(steps);
-        sb.setProgressTintList(ColorStateList.valueOf(Ui.ACCENT));
-        sb.setThumbTintList(ColorStateList.valueOf(Ui.ACCENT_HI));
-        sb.setProgressBackgroundTintList(ColorStateList.valueOf(Ui.BORDER));
-        double cur = EditEngine.num(get.get(), min);
-        String initial = get.get();
-        sb.setProgress((int) Math.round((Math.max(min, Math.min(max, cur)) - min) / step));
-        val.setText(fmtVal(cur, integer) + " " + unit);
-        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar s, int p, boolean user) {
-                double v = min + p * step;
-                String str = fmtVal(v, integer);
-                val.setText(str + " " + unit);
-                if (user) {
-                    set.accept(str);
-                    updateResult();
-                    applyPreviewParams();
-                }
-            }
-
-            @Override
-            public void onStartTrackingTouch(SeekBar s) {
-            }
-
-            @Override
-            public void onStopTrackingTouch(SeekBar s) {
-            }
+        video.setOnCompletionListener(p -> {
+            playing = false;
+            showPlaying();
         });
-        l.setOnLongClickListener(v -> {
-            double d = EditEngine.num(initial, min);
-            sb.setProgress((int) Math.round((d - min) / step));
-            set.accept(fmtVal(d, integer));
-            updateResult();
+        video.setOnErrorListener((p, what, extra) -> {
+            placeholder.setText("This phone can't play this format, but you can still edit and convert it.");
+            placeholder.setVisibility(View.VISIBLE);
+            playing = false;
+            showPlaying();
             return true;
         });
-        k.addView(sb, Ui.margins(Ui.lp(Ui.MATCH, dp(40)), this, 0, 0, 0, 2));
+        return stage;
     }
 
-    private static String fmtVal(double v, boolean integer) {
-        return integer ? String.valueOf((int) Math.round(v)) : EditEngine.g(Math.round(v * 100) / 100.0);
+    /** Preview above the controls, or beside them when the phone is sideways. */
+    private void arrange(Configuration c) {
+        boolean wide = c.screenWidthDp > c.screenHeightDp;
+        split.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        stage.setLayoutParams(wide ? Ui.lp(0, Ui.MATCH, 1) : Ui.lp(Ui.MATCH, 0, 1));
+        controls.setLayoutParams(wide ? Ui.lp(0, Ui.MATCH, 1) : Ui.lp(Ui.MATCH, Ui.WRAP));
+        panelScroll.setLayoutParams(wide ? Ui.lp(Ui.MATCH, 0, 1) : Ui.lp(Ui.MATCH, dp(Math.max(172, Math.min(270, c.screenHeightDp * .27f)))));
     }
 
-    private void text(LinearLayout k, String key, String label, String hint, Supplier<String> get, Consumer<String> set) {
-        label(k, label);
-        EditText e = Ui.edit(this, hint, false);
-        e.setText(get.get());
-        e.addTextChangedListener(watcher(s -> set.accept(s)));
-        fields.put(key, e);
-        k.addView(e, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 0, 0, 4));
+    @Override
+    public void onConfigurationChanged(Configuration c) {
+        super.onConfigurationChanged(c);
+        arrange(c);
     }
 
-    private View trimField(String key, String label) {
-        LinearLayout col = Ui.column(this);
-        TextView l = Ui.text(this, label, 11.5f, Ui.MUTED, false);
-        l.setPadding(dp(2), 0, 0, dp(3));
-        col.addView(l);
-        EditText e = Ui.edit(this, "—", false);
-        e.setTextSize(13);
-        e.setPadding(dp(8), dp(8), dp(8), dp(8));
-        e.addTextChangedListener(watcher(s -> {
-            if (loadingTrim || current == null) return;
+    private void showPlaying() {
+        Ui.setIcon(playBtn, playing ? R.drawable.ic_pause : R.drawable.ic_play, Ui.FG);
+        Ui.describe(playBtn, playing ? "Pause" : "Play");
+    }
+
+    // ───────────────────────────────────────────── tools
+    private void openTool(int n) {
+        tool = n;
+        panel.removeAllViews();
+        panelScroll.scrollTo(0, 0);
+        Form f = new Form(this, panel, this::optionChanged);
+        switch (n) {
+            case TRIM: trimPanel(f); break;
+            case ADJUST: adjustPanel(f); break;
+            case FORMAT: formatPanel(f); break;
+            case TAGS: tagsPanel(f); break;
+            default: filesPanel(f); break;
+        }
+        panel.setAlpha(0);
+        panel.animate().alpha(1).setDuration(160).start();
+        syncToolbar();
+    }
+
+    private void optionChanged() {
+        refreshRows();
+        updateResult();
+        applyPreviewParams();
+        syncToolbar();
+    }
+
+    /** The open tool is yellow; a dot marks tools that change something. */
+    private void syncToolbar() {
+        if (toolbar == null) return;
+        Item it = current;
+        EditEngine.EditOpts d = new EditEngine.EditOpts();
+        boolean[] used = new boolean[TOOLS.length];
+        if (it != null) {
+            used[TRIM] = !(it.start + it.end + it.cutFrom + it.cutTo).isEmpty();
+            used[CROP] = it.crop != null;
+        }
+        used[ADJUST] = EditEngine.num(o.volume, 0) != 0 || EditEngine.num(o.speed, 1) != 1 || EditEngine.num(o.fadeIn, 0) > 0
+                || EditEngine.num(o.fadeOut, 0) > 0 || o.normalize || o.mute || !o.rotate.equals(d.rotate);
+        for (int i = 0; i < TOOLS.length; i++) {
+            LinearLayout t = (LinearLayout) toolbar.getChildAt(i);
+            boolean on = i == tool;
+            Ui.setIcon((ImageView) t.getChildAt(0), TOOL_ICONS[i], on ? Ui.ACCENT : used[i] ? Ui.FG : Ui.MUTED);
+            TextView l = (TextView) t.getChildAt(1);
+            l.setTextColor(on ? Ui.ACCENT : used[i] ? Ui.FG : Ui.MUTED);
+            android.graphics.drawable.Drawable dot = null;
+            if (used[i]) {
+                android.graphics.drawable.GradientDrawable g = Ui.round(this, Ui.ACCENT, 3);
+                g.setSize(dp(5), dp(5));
+                dot = g;
+            }
+            l.setCompoundDrawablesWithIntrinsicBounds(null, null, dot, null);
+            l.setCompoundDrawablePadding(dp(4));
+            t.setSelected(on);
+        }
+    }
+
+    private Runnable tiles = () -> {
+    };
+
+    private void syncTiles() {
+        tiles.run();
+    }
+
+    private void trimPanel(Form f) {
+        LinearLayout box = Ui.column(this);
+        panel.addView(box);
+        tiles = () -> {
+            box.removeAllViews();
             Item it = current;
-            switch (key) {
-                case "start": it.start = s; break;
-                case "end": it.end = s; break;
-                case "cutFrom": it.cutFrom = s; break;
-                default: it.cutTo = s; break;
+            boolean cut = it != null && !(it.cutFrom + it.cutTo).isEmpty();
+            LinearLayout r = Ui.row(this);
+            r.addView(tile("start", "Start", "0:00.00"), Ui.margins(Ui.lp(0, Ui.WRAP, 1), this, 0, 0, 10, 0));
+            r.addView(tile("end", "End", it != null && it.info != null && it.info.duration != null ? EditEngine.hms(it.info.duration) : "End"), Ui.lp(0, Ui.WRAP, 1));
+            box.addView(r, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 16, 4, 16, 0));
+            if (cut) {
+                LinearLayout c = Ui.row(this);
+                c.addView(tile("cutFrom", "Remove from", "Not set"), Ui.margins(Ui.lp(0, Ui.WRAP, 1), this, 0, 0, 10, 0));
+                c.addView(tile("cutTo", "Remove to", "Not set"), Ui.lp(0, Ui.WRAP, 1));
+                box.addView(c, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 16, 10, 16, 0));
             }
-            syncTimelineMarks();
-            updateResult();
-        }));
-        fields.put(key, e);
-        col.addView(e);
-        return col;
-    }
-
-    private static TextWatcher watcher(Consumer<String> c) {
-        return new TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence s, int a, int b, int d) {
+            LinearLayout a = Ui.row(this);
+            Btn mid = new Btn(this, cut ? "Keep the middle" : "Cut out a middle part", cut ? R.drawable.ic_undo_2 : R.drawable.ic_scissors, Btn.TONAL).small();
+            mid.setOnClickListener(v -> {
+                if (it == null || it.info == null || it.info.duration == null) return;
+                if (cut) it.cutFrom = it.cutTo = "";
+                else {
+                    double d = it.info.duration, len = Math.max(.2, d * .15), at = Math.max(0, Math.min(d - len, currentPos()));
+                    it.cutFrom = EditEngine.hms(at);
+                    it.cutTo = EditEngine.hms(at + len);
+                }
+                marksChanged();
+            });
+            a.addView(mid);
+            if (it != null && !(it.start + it.end + it.cutFrom + it.cutTo).isEmpty()) {
+                Btn reset = new Btn(this, "Reset", 0, Btn.GHOST).small();
+                reset.setOnClickListener(v -> {
+                    it.start = it.end = it.cutFrom = it.cutTo = "";
+                    marksChanged();
+                });
+                a.addView(reset, Ui.margins(Ui.lp(Ui.WRAP, Ui.WRAP), this, 8, 0, 0, 0));
             }
-
-            @Override
-            public void onTextChanged(CharSequence s, int a, int b, int d) {
-            }
-
-            @Override
-            public void afterTextChanged(Editable s) {
-                c.accept(s.toString());
-            }
+            box.addView(a, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 16, 12, 16, 6));
         };
+        tiles.run();
+        f.toggle("Play only what's kept", null, () -> keptOnly, v -> keptOnly = v);
+        f.toggle("Instant cut, no quality loss", "Cuts land on the nearest keyframe and other edits are ignored", () -> o.fastCopy, v -> o.fastCopy = v);
     }
 
-    private void toggle(LinearLayout k, String label, String hint, Supplier<Boolean> get, Consumer<Boolean> set) {
+    /** Shows one trim time. Tap to type it, or use the button to take the time under the playhead. */
+    private View tile(String key, String label, String fallback) {
+        String v = mark(key);
         LinearLayout r = Ui.row(this);
-        r.setPadding(0, dp(6), 0, dp(6));
+        r.setBackground(Ui.ripple(this, Ui.SURFACE, 12));
+        r.setPadding(dp(14), dp(8), dp(4), dp(8));
         LinearLayout col = Ui.column(this);
-        col.addView(Ui.text(this, label, 14.5f, Ui.FG, false));
-        if (hint != null) col.addView(Ui.text(this, hint, 12, Ui.DIM, false));
+        col.addView(Ui.text(this, label, 13, Ui.MUTED, false));
+        TextView t = Ui.text(this, v.isEmpty() ? fallback : v, 17, v.isEmpty() ? Ui.MUTED : key.startsWith("cut") ? Ui.RED : Ui.ACCENT, true);
+        t.setPadding(0, dp(3), 0, 0);
+        col.addView(t);
         r.addView(col, Ui.lp(0, Ui.WRAP, 1));
-        Switch sw = new Switch(this);
-        Ui.tintSwitch(sw);
-        sw.setChecked(get.get());
-        sw.setOnCheckedChangeListener((b, v) -> {
-            set.accept(v);
-            updateResult();
+        ImageView here = Ui.iconButton(this, R.drawable.ic_map_pin, label + " at the playhead");
+        Ui.setIcon(here, R.drawable.ic_map_pin, Ui.MUTED);
+        here.setOnClickListener(x -> {
+            Ui.tick(x);
+            markHere(key);
         });
-        r.addView(sw);
-        r.setOnClickListener(v -> sw.toggle());
-        k.addView(r, Ui.lp(Ui.MATCH, Ui.WRAP));
+        r.addView(here);
+        r.setOnClickListener(x -> {
+            if (current == null) return;
+            Sheet.input(this, label, "Seconds, or minutes and seconds like 1:23.5", "0:00.00", v, Sheet.CODE, "Set", s -> {
+                if (!s.isEmpty() && safeTime(s) == null) {
+                    toast("That isn't a time. Try 1:23.5");
+                    return;
+                }
+                putMark(key, s);
+                marksChanged();
+            });
+        });
+        return r;
+    }
+
+    private String mark(String key) {
+        Item it = current;
+        if (it == null) return "";
+        switch (key) {
+            case "start": return it.start;
+            case "end": return it.end;
+            case "cutFrom": return it.cutFrom;
+            default: return it.cutTo;
+        }
+    }
+
+    private void putMark(String key, String v) {
+        Item it = current;
+        if (it == null) return;
+        switch (key) {
+            case "start": it.start = v; break;
+            case "end": it.end = v; break;
+            case "cutFrom": it.cutFrom = v; break;
+            default: it.cutTo = v; break;
+        }
+        edited(it);
+    }
+
+    private void setMark(String key, double t) {
+        putMark(key, fmtMark(key, t));
+        updateResult();
+        syncToolbar();
+    }
+
+    private void marksChanged() {
+        if (current != null) edited(current);
+        syncTimelineMarks();
+        syncTiles();
+        updateResult();
+        syncToolbar();
+    }
+
+    /** Changed after converting: it can be converted again. */
+    private void edited(Item it) {
+        if (!it.done && !it.problem) return;
+        it.done = it.problem = false;
+        it.pct = 0;
+        it.state = "Ready";
+        bindRow(it);
+        updateStatus();
+    }
+
+    private void adjustPanel(Form f) {
+        f.slider("Volume", -30, 30, 0.5, " dB", 0, false, () -> o.volume, v -> o.volume = v);
+        f.slider("Speed", 0.25, 4, 0.05, "×", 1, false, () -> o.speed, v -> o.speed = v);
+        f.slider("Fade in", 0, 15, 0.1, " s", 0, false, () -> o.fadeIn, v -> o.fadeIn = v);
+        f.slider("Fade out", 0, 15, 0.1, " s", 0, false, () -> o.fadeOut, v -> o.fadeOut = v);
+        f.toggle("Even out loudness", "Every file plays at a similar volume", () -> o.normalize, v -> o.normalize = v);
+        String[] rot = EditEngine.ROTATE.keySet().toArray(new String[0]);
+        f.select("Rotate or flip", new String[]{"No", "90° right", "90° left", "Upside down", "Mirror left and right", "Mirror top and bottom"}, rot, () -> o.rotate, v -> o.rotate = v);
+        f.toggle("Remove the sound", null, () -> o.mute, v -> o.mute = v);
+    }
+
+    private static final String[] FORMAT_LABELS = {"MP3", "M4A (AAC)", "Opus", "OGG Vorbis", "FLAC (lossless)", "WAV (uncompressed)", "ALAC (Apple lossless)", "AAC", "MP4 (H.264)",
+            "MP4 (H.265)", "MKV (H.264)", "WebM (VP9)", "MOV (H.264)", "Animated GIF", "Same as the original"};
+
+    private static String formatLabel(String key) {
+        for (int i = 0; i < EditEngine.FORMATS.length; i++) if (EditEngine.FORMATS[i][0].equals(key)) return FORMAT_LABELS[i];
+        return key;
+    }
+
+    private void pickFormat() {
+        Sheet s = new Sheet(this).title("Convert to");
+        for (int i = 0; i < EditEngine.FORMATS.length; i++) {
+            String k = EditEngine.FORMATS[i][0];
+            if (i == 0) s.heading("Audio");
+            if (k.equals("mp4")) s.heading("Video");
+            if (k.equals("same")) s.divider();
+            s.item(0, FORMAT_LABELS[i], null, Ui.FG, k.equals(o.format), () -> {
+                o.format = k;
+                for (Item it : items) edited(it);
+                optionChanged();
+                if (tool == FORMAT) openTool(FORMAT);
+            });
+        }
+        s.show();
+    }
+
+    /** Only the settings that matter for the chosen format. */
+    private void formatPanel(Form f) {
+        f.add(new ValueRow(this, 0, "Convert to", formatLabel(o.format), this::pickFormat));
+        Item it = current;
+        String key = it != null && it.info != null ? EditEngine.resolveKey(o, it.name, it.info) : o.format;
+        boolean gif = key.equals("gif"), audio = EditEngine.AUDIO_KEYS.contains(key), lossless = key.equals("flac") || key.equals("wav") || key.equals("alac");
+        if (gif) {
+            f.slider("Width", 120, 1280, 10, " px", 480, true, () -> o.gifWidth, v -> o.gifWidth = v);
+            f.slider("Frames per second", 4, 30, 1, "", 12, true, () -> o.gifFps, v -> o.gifFps = v);
+        } else {
+            if (!audio) {
+                f.select("Height", new String[]{"Original", "2160p (4K)", "1920p", "1440p", "1350p", "1080p", "720p", "480p", "360p", "240p"},
+                        new String[]{"Original", "2160", "1920", "1440", "1350", "1080", "720", "480", "360", "240"}, () -> o.vHeight, v -> o.vHeight = v);
+                f.select("Frame rate", new String[]{"Original", "60 fps", "50 fps", "30 fps", "25 fps", "24 fps", "15 fps"}, new String[]{"Original", "60", "50", "30", "25", "24", "15"}, () -> o.vFps, v -> o.vFps = v);
+                f.slider("Compression", 0, 51, 1, "", 23, true, () -> o.crf, v -> o.crf = v);
+                f.select("Encoding speed", java.util.Arrays.copyOf(SettingsActivity.SPEED_L, 7), java.util.Arrays.copyOf(SettingsActivity.SPEED_V, 7), () -> o.preset, v -> o.preset = v);
+            }
+            if (!lossless) f.select("Audio quality", RATES_L, RATES_V, () -> o.aBitrate, v -> o.aBitrate = v);
+            f.select("Sample rate", SettingsActivity.RATE_L, SettingsActivity.RATE_V, () -> o.aRate, v -> o.aRate = v);
+            f.select("Channels", new String[]{"Original", "Stereo", "Mono"}, null, () -> o.aChannels, v -> o.aChannels = v);
+            if (!audio) f.note("Lower compression looks better and makes a bigger file. When nothing changes the picture, the video is copied as it is.");
+        }
+    }
+
+    private void tagsPanel(Form f) {
+        String same = "Same as file";
+        f.text("Title", null, "Title", same, Sheet.TEXT, () -> o.title, v -> o.title = v);
+        f.text("Artist", null, "Artist", same, Sheet.TEXT, () -> o.artist, v -> o.artist = v);
+        f.text("Album", null, "Album", same, Sheet.TEXT, () -> o.album, v -> o.album = v);
+        f.text("Year", null, "2026", same, Sheet.TEXT, () -> o.date, v -> o.date = v);
+        f.text("Genre", null, "Genre", same, Sheet.TEXT, () -> o.genre, v -> o.genre = v);
+        f.add(new ValueRow(this, 0, "Cover picture", o.cover.isEmpty() ? same : "New picture", () -> {
+            Runnable pick = () -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), REQ_COVER);
+            if (o.cover.isEmpty()) {
+                pick.run();
+                return;
+            }
+            new Sheet(this).title("Cover picture").item(R.drawable.ic_image, "Choose another picture", null, pick)
+                    .item(R.drawable.ic_undo_2, "Go back to the file's own", null, () -> {
+                        o.cover = "";
+                        openTool(TAGS);
+                    }).show();
+        }));
+        f.toggle("Keep the file's other tags", null, () -> o.keepMeta, v -> o.keepMeta = v);
+        f.toggle("Keep the existing cover", "For MP3, M4A and FLAC", () -> o.keepCover, v -> o.keepCover = v);
+    }
+
+    private void filesPanel(Form f) {
+        if (fileList.getParent() != null) ((LinearLayout) fileList.getParent()).removeView(fileList);
+        panel.addView(fileList);
+        f.action(R.drawable.ic_plus, "Add files", null, this::pickFiles);
+        f.add(new ValueRow(this, 0, "Save to", Storage.label(mgr.destUri), () -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), REQ_TREE)));
+        if (items.size() > 1) f.note("Each file keeps its own trim and crop. The other settings apply to all of them.");
     }
 
     // ───────────────────────────────────────────── preview & timeline
@@ -585,7 +645,7 @@ public final class EditorActivity extends Activity {
     private void openCrop() {
         Item it = current;
         if (it == null || it.info == null) {
-            toast("Add a video first");
+            toast(it == null ? "Add a video first" : "Still reading the file");
             return;
         }
         if (!it.info.hasVideo) {
@@ -595,16 +655,13 @@ public final class EditorActivity extends Activity {
         pausePlayback();
         CropDialog.show(this, it.local.getAbsolutePath(), it.info, it.pos, it.crop, c -> {
             it.crop = c;
-            if (it.done) {                       // changed after converting: make it convertible again
-                it.done = false;
-                it.pct = 0;
-                it.state = "Ready";
-            }
+            edited(it);
             if (c != null && EditEngine.AUDIO_KEYS.contains(EditEngine.resolveKey(o, it.name, it.info))) {
                 o.format = "mp4";
-                for (int i = 0; i < EditEngine.FORMATS.length; i++) if (EditEngine.FORMATS[i][0].equals("mp4")) formatSpin.setSelection(i);
+                if (tool == FORMAT) openTool(FORMAT);
                 toast("Output switched to MP4 video");
             }
+            syncToolbar();
             refreshRows();
             updateStatus();
             updateResult();
@@ -614,14 +671,10 @@ public final class EditorActivity extends Activity {
     private void syncCrop() {
         Item it = current;
         boolean video = it != null && it.info != null && it.info.hasVideo;
-        cropBtn.setVisibility(it == null || it.info == null || video ? View.VISIBLE : View.GONE);
         CropDialog.Crop c = video ? it.crop : null;
         if (video) cropMask.setSize(it.info.dispW(), it.info.dispH());
         cropMask.rect = c == null || CropMath.isFull(c.rect) ? null : c.rect;
         cropMask.invalidate();
-        cropBtn.setText(c == null ? "⛶  Crop / change shape" : c.outW > 0 ? "⛶  Cropped to " + c.outW + " × " + c.outH
-                : "⛶  Cropped" + (c.ratio > 0 ? " to " + c.shape : ""));
-        cropBtn.setTextColor(c == null ? Ui.FG : Ui.ACCENT_HI);
     }
 
     private static Double safeTime(String s) {
@@ -646,17 +699,12 @@ public final class EditorActivity extends Activity {
         if (current != null) current.pos = currentPos();
         current = it;
         for (Item x : items) highlight(x);
-        loadingTrim = true;
-        String[][] kv = {{"start", it.start}, {"end", it.end}, {"cutFrom", it.cutFrom}, {"cutTo", it.cutTo}};
-        for (String[] p : kv) {
-            EditText e = fields.get(p[0]);
-            if (e != null) e.setText(p[1]);
-        }
-        loadingTrim = false;
+        name.setText(it.name);
+        openTool(tool);
         mp = null;
         if (it.info == null || it.local == null) {
-            timeline.clear(it.failed ? "Can't read this file" : "Reading file…");
-            placeholder.setText(it.failed ? "Can't read this file" : "Reading file…");
+            timeline.clear("");
+            placeholder.setText(it.failed ? "This file can't be read. It may be damaged, or not a video or song." : "Reading the file");
             placeholder.setVisibility(View.VISIBLE);
             cover.setVisibility(View.GONE);
             updateResult();
@@ -673,8 +721,7 @@ public final class EditorActivity extends Activity {
             cover.setVisibility(View.GONE);
         } else {
             cover.setVisibility(View.VISIBLE);
-            if (it.coverArt != null) cover.setImageBitmap(it.coverArt);
-            else cover.setImageResource(R.drawable.ic_launcher);
+            showCover(it);
         }
         try {
             video.setVideoPath(it.local.getAbsolutePath());
@@ -687,9 +734,17 @@ public final class EditorActivity extends Activity {
         if (!it.assetsStarted) loadAssets(it);
     }
 
+    private void showCover(Item it) {
+        boolean art = it.coverArt != null;
+        if (art) cover.setImageBitmap(it.coverArt);
+        else cover.setImageDrawable(Ui.drawable(this, R.drawable.ic_music, Ui.ACCENT));
+        cover.setScaleType(art ? ImageView.ScaleType.CENTER_CROP : ImageView.ScaleType.FIT_CENTER);
+        int p = art ? 0 : dp(50);
+        cover.setPadding(p, p, p, p);
+    }
+
     private void highlight(Item it) {
-        if (it.row != null)
-            it.row.setBackground(Ui.round(this, Ui.CARD2, 12, it == current ? Ui.ACCENT : Ui.CARD2));
+        if (it.row != null) it.row.setBackground(Ui.ripple(this, it == current && items.size() > 1 ? Ui.SURFACE : 0, 0));
     }
 
     private void loadAssets(Item it) {
@@ -704,7 +759,7 @@ public final class EditorActivity extends Activity {
                 r.release();
                 if (pic != null) {
                     it.coverArt = BitmapFactory.decodeByteArray(pic, 0, pic.length);
-                    if (it == current && it.coverArt != null) cover.setImageBitmap(it.coverArt);
+                    if (it == current && it.coverArt != null) showCover(it);
                 }
             } catch (Exception ignored) {
             }
@@ -725,13 +780,14 @@ public final class EditorActivity extends Activity {
                 for (int i = 0; i < n; i++) {
                     double t = info.duration * i / n;
                     try {
-                        byte[] png = EditEngine.frame(this, path, t + info.duration / n / 2, dp(48));
+                        byte[] png = EditEngine.frame(this, path, t + info.duration / n / 2, dp(80));
                         Bitmap b = png.length > 0 ? BitmapFactory.decodeByteArray(png, 0, png.length) : null;
                         if (b == null) continue;
                         main.post(() -> {
                             it.thumbT.add(new double[]{t});
                             it.thumbs.add(b);
                             if (it == current) timeline.addThumb(t, b);
+                            if (it.thumbs.size() == 1) bindRow(it);
                         });
                     } catch (Exception ignored) {
                     }
@@ -781,7 +837,7 @@ public final class EditorActivity extends Activity {
         applyPreviewParams();
         video.start();
         playing = true;
-        playBtn.setText("⏸");
+        showPlaying();
         main.removeCallbacks(ticker);
         main.postDelayed(ticker, 50);
     }
@@ -811,7 +867,7 @@ public final class EditorActivity extends Activity {
             }
         }
         playing = false;
-        if (playBtn != null) playBtn.setText("▶");
+        if (playBtn != null) showPlaying();
     }
 
     private final Runnable ticker = new Runnable() {
@@ -852,22 +908,25 @@ public final class EditorActivity extends Activity {
         if (it == null || it.info == null) return;
         double t = currentPos();
         double dur = it.info.duration == null ? t + 5 : it.info.duration;
-        if (key.equals("cutFrom") && it.cutTo.trim().isEmpty()) fields.get("cutTo").setText(EditEngine.hms(Math.min(dur, t + 5)));
-        if (key.equals("cutTo") && it.cutFrom.trim().isEmpty()) fields.get("cutFrom").setText(EditEngine.hms(Math.max(0, t - 5)));
-        fields.get(key).setText(fmtMark(key, t));
+        if (key.equals("cutFrom") && it.cutTo.trim().isEmpty()) it.cutTo = EditEngine.hms(Math.min(dur, t + 5));
+        if (key.equals("cutTo") && it.cutFrom.trim().isEmpty()) it.cutFrom = EditEngine.hms(Math.max(0, t - 5));
+        putMark(key, fmtMark(key, t));
+        marksChanged();
     }
 
     private void updateTime() {
         Item it = current;
         Double dur = it != null && it.info != null ? it.info.duration : null;
-        timeLbl.setText(EditEngine.hms(it != null ? it.pos : 0) + " / " + (dur == null ? "?" : EditEngine.hms(dur)));
+        timeNow.setText(EditEngine.hms(it != null ? it.pos : 0));
+        timeEnd.setText(dur == null ? "" : EditEngine.hms(dur));
     }
 
     private void updateResult() {
         syncCrop();
         Item it = current;
         if (it == null || it.info == null) {
-            resultLbl.setText("");
+            result.setText(it == null ? "" : it.failed ? "Can't be read" : "Reading the file");
+            result.setTextColor(Ui.MUTED);
             return;
         }
         try {
@@ -876,11 +935,12 @@ public final class EditorActivity extends Activity {
             Double kept = EditEngine.keptDuration(segs, it.info.duration);
             double sp = Math.min(4.0, Math.max(0.25, EditEngine.num(x.speed, 1.0)));
             int[] sz = EditEngine.outSize(x, it.name, it.info);
-            resultLbl.setText("Result: " + (kept == null ? "?" : EditEngine.hms(kept / sp)) + (sz == null ? "" : " · " + sz[0] + "×" + sz[1]) + " · " + outName(it));
-            resultLbl.setTextColor(Ui.MUTED);
+            String out = outName(it);
+            result.setText("Makes " + out.substring(out.lastIndexOf('.') + 1).toUpperCase(Locale.ROOT) + (kept == null ? "" : ", " + EditEngine.hms(kept / sp)) + (sz == null ? "" : ", " + sz[0] + " × " + sz[1]));
+            result.setTextColor(Ui.MUTED);
         } catch (IllegalArgumentException e) {
-            resultLbl.setText("⚠ " + e.getMessage());
-            resultLbl.setTextColor(Ui.RED);
+            result.setText(e.getMessage());
+            result.setTextColor(Ui.RED);
         }
     }
 
@@ -890,30 +950,6 @@ public final class EditorActivity extends Activity {
         i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"audio/*", "video/*", "image/gif", "application/ogg"});
         i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         startActivityForResult(i, REQ_FILES);
-    }
-
-    private void clearFiles() {
-        if (running) {
-            toast("Stop converting first");
-            return;
-        }
-        pausePlayback();
-        try {
-            video.stopPlayback();
-        } catch (Exception ignored) {
-        }
-        mp = null;
-        current = null;
-        for (Item it : items) if (it.local != null) Storage.deleteTree(it.local.getParentFile());
-        items.clear();
-        fileList.removeAllViews();
-        fileList.addView(emptyFiles);
-        timeline.clear("Select a file to see its timeline");
-        placeholder.setText("Add a file to preview it here");
-        placeholder.setVisibility(View.VISIBLE);
-        cover.setVisibility(View.GONE);
-        updateStatus();
-        updateResult();
     }
 
     private String displayName(Uri u) {
@@ -932,9 +968,9 @@ public final class EditorActivity extends Activity {
         it.uri = u;
         it.name = displayName(u);
         items.add(it);
-        fileList.removeView(emptyFiles);
         buildRow(it);
         if (current == null) select(it);
+        else if (tool != FILES) openTool(FILES);
         updateStatus();
         new Thread(() -> {
             try {
@@ -943,7 +979,7 @@ public final class EditorActivity extends Activity {
                 dir.mkdirs();
                 File f = new File(dir, it.name);
                 main.post(() -> {
-                    it.state = "Copying…";
+                    it.state = "Copying";
                     bindRow(it);
                 });
                 try (InputStream in = getContentResolver().openInputStream(u); OutputStream os = new FileOutputStream(f)) {
@@ -990,45 +1026,52 @@ public final class EditorActivity extends Activity {
     }
 
     private void prefillTags(EditEngine.MediaInfo info) {
-        for (String k : new String[]{"title", "artist", "album", "date", "genre"}) {
-            EditText e = fields.get(k);
-            String v = info.tags.get(k);
-            if (e != null && v != null && e.getText().toString().trim().isEmpty()) e.setText(v);
-        }
+        if (o.title.isEmpty()) o.title = info.tags.getOrDefault("title", "");
+        if (o.artist.isEmpty()) o.artist = info.tags.getOrDefault("artist", "");
+        if (o.album.isEmpty()) o.album = info.tags.getOrDefault("album", "");
+        if (o.date.isEmpty()) o.date = info.tags.getOrDefault("date", "");
+        if (o.genre.isEmpty()) o.genre = info.tags.getOrDefault("genre", "");
+        if (tool == TAGS) openTool(TAGS);
     }
 
     private void buildRow(Item it) {
-        LinearLayout r = Ui.column(this);
-        r.setPadding(dp(12), dp(10), dp(12), dp(10));
-        it.title = Ui.text(this, it.name, 14, Ui.FG, true);
-        it.title.setMaxLines(2);
-        it.title.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-        r.addView(it.title);
-        it.sub = Ui.text(this, "", 12.5f, Ui.MUTED, false);
-        r.addView(it.sub);
-        it.bar = Ui.progress(this);
-        r.addView(it.bar, Ui.margins(Ui.lp(Ui.MATCH, dp(6)), this, 0, 6, 0, 0));
-        LinearLayout acts = Ui.row(this);
-        it.open = Ui.button(this, "Open", false);
-        it.share = Ui.button(this, "Share", false);
-        it.remove = Ui.button(this, "Remove", false);
-        it.open.setOnClickListener(v -> open(it));
-        it.share.setOnClickListener(v -> share(it));
-        it.remove.setOnClickListener(v -> removeItem(it));
-        acts.addView(it.open, Ui.margins(Ui.lp(0, Ui.WRAP, 1), this, 0, 0, 6, 0));
-        acts.addView(it.share, Ui.margins(Ui.lp(0, Ui.WRAP, 1), this, 0, 0, 6, 0));
-        acts.addView(it.remove, Ui.lp(0, Ui.WRAP, 1));
-        r.addView(acts, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 8, 0, 0));
+        LinearLayout r = Ui.row(this);
+        r.setPadding(dp(16), dp(8), dp(6), dp(8));
+        it.art = new ThumbView(this);
+        r.addView(it.art, Ui.lp(dp(72), dp(44)));
+        LinearLayout col = Ui.column(this);
+        TextView t = Ui.text(this, it.name, 15, Ui.FG, true);
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        col.addView(t);
+        it.sub = Ui.text(this, "", 13, Ui.MUTED, false);
+        Form.ellipsize(it.sub, 2);
+        it.sub.setPadding(0, dp(4), 0, 0);
+        col.addView(it.sub);
+        r.addView(col, Ui.margins(Ui.lp(0, Ui.WRAP, 1), this, 12, 0, 4, 0));
+        View more = Ui.iconButton(this, R.drawable.ic_ellipsis_vertical, "Actions for " + it.name);
+        more.setOnClickListener(v -> fileSheet(it));
+        r.addView(more);
         r.setOnClickListener(v -> select(it));
         it.row = r;
-        fileList.addView(r, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 0, 0, 8));
-        highlight(it);
+        fileList.addView(r, Ui.lp(Ui.MATCH, Ui.WRAP));
+        for (Item x : items) highlight(x);
         bindRow(it);
+    }
+
+    private void fileSheet(Item it) {
+        Sheet s = new Sheet(this).title(it.name);
+        if (it.done) {
+            s.item(R.drawable.ic_square_play, "Open the result", it.outputs.get(0)[0], () -> open(it));
+            s.item(R.drawable.ic_share_2, "Share the result", null, () -> share(it));
+        }
+        if (it.problem) s.item(R.drawable.ic_triangle_alert, "What went wrong", null, () -> Sheet.log(this, "What went wrong", it.state));
+        s.item(R.drawable.ic_x, "Take off the list", "The original file isn't deleted", () -> removeItem(it)).show();
     }
 
     private void removeItem(Item it) {
         if (it == converting) {
-            toast("Converting this one — tap Stop first");
+            toast("This file is being converted. Tap Stop first.");
             return;
         }
         if (it == current) {
@@ -1044,34 +1087,22 @@ public final class EditorActivity extends Activity {
         fileList.removeView(it.row);
         if (it.local != null) Storage.deleteTree(it.local.getParentFile());
         if (items.isEmpty()) {
-            fileList.addView(emptyFiles);
-            timeline.clear("Select a file to see its timeline");
-            placeholder.setText("Add a file to preview it here");
-            placeholder.setVisibility(View.VISIBLE);
-            cover.setVisibility(View.GONE);
+            timeline.clear("");
+            name.setText("Edit and convert");
         } else if (current == null) select(items.get(0));
+        for (Item x : items) highlight(x);
         updateStatus();
         updateResult();
     }
 
     private void bindRow(Item it) {
         if (it.sub == null) return;
-        List<String> p = new ArrayList<>();
-        if (it.info != null) {
-            p.add(EditEngine.hms(it.info.duration));
-            p.add(it.info.describe());
-            if (!it.done && !it.failed) p.add("→ " + outName(it));
-        }
-        p.add(it.state);
-        it.sub.setText(TextUtils.join("  ·  ", p));
-        it.sub.setTextColor(it.failed ? Ui.RED : it.done ? Ui.GREEN : Ui.MUTED);
+        String d = it.info == null || it.failed || it.problem || it.done || it == converting ? "" : EditEngine.hms(it.info.duration) + ", " + it.info.describe();
+        it.sub.setText(d.isEmpty() ? it.state : d);
+        it.sub.setTextColor(it.failed || it.problem ? Ui.RED : it.done ? Ui.GREEN : Ui.MUTED);
         boolean conv = it == converting && running;
-        it.bar.setVisibility(conv || it.done ? View.VISIBLE : View.GONE);
-        it.bar.setIndeterminate(conv && it.pct <= 0);
-        it.bar.setProgress((int) (it.pct * 10));
-        it.bar.setProgressTintList(ColorStateList.valueOf(it.done ? Ui.GREEN : Ui.ACCENT));
-        it.open.setVisibility(it.done ? View.VISIBLE : View.GONE);
-        it.share.setVisibility(it.done ? View.VISIBLE : View.GONE);
+        it.art.setArt(it.coverArt != null ? it.coverArt : it.thumbs.isEmpty() ? null : it.thumbs.get(0), it.info != null && it.info.hasVideo ? R.drawable.ic_film : R.drawable.ic_music);
+        it.art.setState(conv ? (float) it.pct / 100 : 1, conv && it.pct <= 0, true);
     }
 
     private void refreshRows() {
@@ -1089,20 +1120,44 @@ public final class EditorActivity extends Activity {
     }
 
     private void updateStatus() {
-        int ready = 0, done = 0, failed = 0;
-        for (Item it : items) {
-            if (it.done) done++;
-            else if (it.failed) failed++;
-            else if (it.info != null) ready++;
-        }
-        List<String> p = new ArrayList<>();
-        if (ready > 0) p.add(ready + " ready");
-        if (done > 0) p.add(done + " done");
-        if (failed > 0) p.add(failed + " failed");
+        int ready = 0;
+        for (Item it : items) if (it.info != null && !it.failed && !it.done) ready++;
+        boolean any = !items.isEmpty();
+        work.setVisibility(any ? View.VISIBLE : View.GONE);
+        blank.setVisibility(any ? View.GONE : View.VISIBLE);
+        go.setVisibility(any ? View.VISIBLE : View.GONE);
+        go.setText(running ? "Stop" : ready > 1 ? "Convert " + ready : "Convert").setStyle(running ? Btn.TONAL : Btn.PRIMARY);
+        go.setIcon(running ? R.drawable.ic_x : 0);
         Item c = converting;
-        if (running && c != null) p.add(0, String.format(Locale.US, "Converting %.0f%%", c.pct));
-        status.setText(p.isEmpty() ? "Add files to start" : TextUtils.join("  ·  ", p));
-        go.setText(running ? "■  Stop" : "▶  Convert");
+        convertBox.setVisibility(running ? View.VISIBLE : View.GONE);
+        if (running) {
+            boolean known = c != null && c.pct > 0;
+            convertPct.setText(known ? Math.round(c.pct) + "%" : "Starting");
+            convertWhat.setText(c == null ? "" : outName(c));
+            convertArt.setState(known ? (float) c.pct / 100 : 0, !known, true);
+        }
+    }
+
+    /** Puts the frame you were looking at, cropped like the result, behind the progress. */
+    private void showConvertArt(Item it, EditEngine.EditOpts x) {
+        Bitmap b = it.coverArt;
+        if (it.info.hasVideo) try {
+            byte[] png = EditEngine.frame(this, it.local.getAbsolutePath(), Math.min(it.pos, Math.max(0, (it.info.duration == null ? 0 : it.info.duration) - .3)), 540);
+            b = png.length > 0 ? BitmapFactory.decodeByteArray(png, 0, png.length) : null;
+            if (b != null && x.crop != null) {
+                int l = (int) (x.crop[0] * b.getWidth()), t = (int) (x.crop[1] * b.getHeight());
+                b = Bitmap.createBitmap(b, l, t, Math.max(1, Math.min(b.getWidth() - l, (int) (x.crop[2] * b.getWidth()))), Math.max(1, Math.min(b.getHeight() - t, (int) (x.crop[3] * b.getHeight()))));
+            }
+        } catch (Exception ignored) {
+            // the percentage is enough on its own
+        }
+        Bitmap art = b;
+        main.post(() -> {
+            float w = art == null ? 16 : art.getWidth(), h = art == null ? 9 : art.getHeight(), k = Math.min(stage.getWidth() / w, stage.getHeight() / h);
+            convertArt.setLayoutParams(new FrameLayout.LayoutParams(Math.round(w * k), Math.round(h * k), Gravity.CENTER));
+            convertArt.setArt(art, it.info.hasVideo ? R.drawable.ic_film : R.drawable.ic_music);
+            convertArt.setState(0, true, false);
+        });
     }
 
     // ───────────────────────────────────────────── convert
@@ -1122,7 +1177,9 @@ public final class EditorActivity extends Activity {
             try {
                 EditEngine.build(optsFor(it), it.local.getAbsolutePath(), "x", it.info);
             } catch (IllegalArgumentException e) {
-                new AlertDialog.Builder(this).setTitle(it.name).setMessage(e.getMessage()).setPositiveButton("OK", null).show();
+                Sheet s = new Sheet(this).title("Check the settings").message(it.name + "\n\n" + e.getMessage());
+                s.button("OK", 0, Btn.PRIMARY, null);
+                s.show();
                 return;
             }
         }
@@ -1141,8 +1198,10 @@ public final class EditorActivity extends Activity {
                 if (stopRequested) break;
                 converting = it;
                 it.pct = 0;
+                it.problem = false;
+                showConvertArt(it, snap);
                 main.post(() -> {
-                    it.state = "Converting…";
+                    it.state = "Converting";
                     bindRow(it);
                     updateStatus();
                 });
@@ -1171,7 +1230,7 @@ public final class EditorActivity extends Activity {
                 String[] saved = null;
                 if (err == null) {
                     main.post(() -> {
-                        it.state = "Saving…";
+                        it.state = "Saving";
                         bindRow(it);
                     });
                     try {
@@ -1190,10 +1249,10 @@ public final class EditorActivity extends Activity {
                         it.pct = 100;
                         it.outputs.clear();
                         it.outputs.add(fSaved);
-                        it.state = "✓ Saved " + fSaved[0] + (fNotes.isEmpty() ? "" : " · " + fNotes.get(0));
+                        it.state = "Saved as " + fSaved[0] + (fNotes.isEmpty() ? "" : ". " + fNotes.get(0));
                     } else {
-                        it.failed = !fErr.equals("Stopped");
-                        it.state = fErr.equals("Stopped") ? "Stopped" : "✕ " + fErr;
+                        it.problem = !fErr.equals("Stopped");
+                        it.state = fErr;
                     }
                     bindRow(it);
                 });
@@ -1204,13 +1263,39 @@ public final class EditorActivity extends Activity {
             main.post(() -> {
                 updateStatus();
                 refreshRows();
-                int done = 0;
-                for (Item it : items) if (it.done) done++;
-                toast(stopRequested ? "Stopped" : "Finished — " + done + " file(s) saved to " + Storage.label(dest));
+                if (stopRequested) toast("Stopped");
+                else finished(todo, dest);
                 if (isFinishing() || isDestroyed())
                     for (Item it : items) if (it.local != null) Storage.deleteTree(it.local.getParentFile());
             });
         }).start();
+    }
+
+    private void finished(List<Item> todo, String dest) {
+        Item ok = null, bad = null;
+        int n = 0;
+        for (Item it : todo) {
+            if (it.done) {
+                n++;
+                ok = it;
+            } else if (it.problem) bad = it;
+        }
+        if (ok == null) {
+            if (bad == null) return;
+            Sheet s = new Sheet(this).title("Couldn't convert this file").message(bad.name);
+            s.add(Sheet.code(this, bad.state));
+            s.button("Close", 0, Btn.TONAL, null);
+            s.show();
+            return;
+        }
+        Item it = ok;
+        Sheet s = new Sheet(this).title(n == 1 ? "Saved" : "Saved " + n + " files")
+                .message((n == 1 ? it.outputs.get(0)[0] + "\n" : "") + "In " + Storage.label(dest) + (bad == null ? "" : ".\n" + (todo.size() - n) + " couldn't be converted. See Files."));
+        if (n == 1) {
+            s.button("Open", R.drawable.ic_square_play, Btn.PRIMARY, () -> open(it));
+            s.button("Share", R.drawable.ic_share_2, Btn.TONAL, () -> share(it));
+        } else s.button("Show files", R.drawable.ic_files, Btn.PRIMARY, () -> openTool(FILES));
+        s.show();
     }
 
     private void stopConverting() {
@@ -1250,7 +1335,7 @@ public final class EditorActivity extends Activity {
             try {
                 File f = Storage.importFile(this, data.getData(), "cover-image");
                 o.cover = f.getAbsolutePath();
-                coverValue.setText("New cover image: " + displayName(data.getData()));
+                openTool(TAGS);
             } catch (Exception e) {
                 toast("Couldn't read that image");
             }
@@ -1262,7 +1347,7 @@ public final class EditorActivity extends Activity {
             } catch (SecurityException ignored) {
             }
             mgr.setDest(uri.toString());
-            destValue.setText(Storage.label(uri.toString()));
+            openTool(FILES);
         }
     }
 }

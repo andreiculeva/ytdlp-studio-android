@@ -2,64 +2,73 @@ package com.ytdlpstudio;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.graphics.Typeface;
+import android.content.res.ColorStateList;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.text.Editable;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.AdapterView;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.AbsListView;
 import android.widget.BaseAdapter;
-import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
-import android.widget.PopupMenu;
 import android.widget.ProgressBar;
-import android.widget.ScrollView;
-import android.widget.Spinner;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
+/** Home: paste a link, choose what you want, watch it arrive. */
 public final class MainActivity extends Activity implements DownloadManager.Listener {
     private static final int REQ_TREE = 11, REQ_LOGIN = 12;
 
     private DownloadManager mgr;
     private EditText urlBox;
-    private TextView subtitle, destLabel, countLabel, parallelLabel, summaryLabel, emptyView;
-    private Button chipVideo, chipAudio, chipVideoOnly;
-    private Spinner quick;
-    private boolean quickBinding, resumed;
-    private AlertDialog problemDlg;
+    private ImageView urlEnd, runAll;
+    private TextView queueTitle, queueInfo, engineText;
+    private View headLine, engineRow, engineSpin, queueHead, emptyView;
+    private Segmented modes;
+    private ValueRow quality, dest;
+    private Btn go, parallel;
+    private boolean resumed;
+    private int accentShown;
+    private Sheet problemDlg;
     private String inspectAfterLogin;
+    /** Taken off the list, but only really removed once the Undo message has gone. */
+    private final Set<String> hidden = new HashSet<>();
     private final JobAdapter adapter = new JobAdapter();
 
     static final String[] QUALITY_LABELS = {"Best", "2160p (4K)", "1440p", "1080p", "720p", "480p", "360p", "240p", "144p"};
     static final String[] QUALITY_VALUES = {"Best", "2160p", "1440p", "1080p", "720p", "480p", "360p", "240p", "144p"};
     static final String[] AUDIO_LABELS = {"MP3", "M4A (AAC)", "Opus", "FLAC (lossless)", "WAV", "Vorbis (OGG)", "ALAC", "AAC", "Original (no conversion)"};
     static final String[] AUDIO_VALUES = {"mp3", "m4a", "opus", "flac", "wav", "vorbis", "alac", "aac", "best"};
+    private static final String[] MODES = {"video", "audio", "videoonly"};
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         mgr = DownloadManager.get(this);
+        accentShown = Ui.ACCENT;
         setContentView(buildUi());
         askPermissions();
         handleIntent(getIntent());
@@ -74,6 +83,10 @@ public final class MainActivity extends Activity implements DownloadManager.List
     @Override
     protected void onResume() {
         super.onResume();
+        if (accentShown != Ui.ACCENT) {
+            recreate();
+            return;
+        }
         resumed = true;
         mgr.addListener(this);
         syncControls();
@@ -83,9 +96,18 @@ public final class MainActivity extends Activity implements DownloadManager.List
     @Override
     protected void onPause() {
         resumed = false;
+        Snack.flush();
         mgr.removeListener(this);
         mgr.saveNow();
         super.onPause();
+    }
+
+    private int dp(float v) {
+        return Ui.dp(this, v);
+    }
+
+    private void say(String s) {
+        Snack.show(this, s);
     }
 
     // ───────────────────────────────────────────── layout
@@ -93,195 +115,225 @@ public final class MainActivity extends Activity implements DownloadManager.List
         LinearLayout root = Ui.column(this);
         root.setBackgroundColor(Ui.BG);
 
-        // header
-        LinearLayout header = Ui.row(this);
-        header.setBackgroundColor(Ui.PANEL);
-        header.setPadding(dp(18), dp(14), dp(10), dp(14));
-        ImageView logo = new ImageView(this);
-        logo.setImageResource(R.drawable.ic_launcher);
-        header.addView(logo, Ui.lp(dp(42), dp(42)));
-        LinearLayout titles = Ui.column(this);
-        titles.setPadding(dp(12), 0, 0, 0);
-        titles.addView(Ui.text(this, "yt-dlp Studio", 20, Ui.FG, true));
-        subtitle = Ui.text(this, "Starting engine…", 12.5f, Ui.MUTED, false);
-        titles.addView(subtitle);
-        header.addView(titles, Ui.lp(0, Ui.WRAP, 1));
-        Button settings = Ui.button(this, "⚙  Options", false);
-        settings.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
-        Button editor = Ui.button(this, "✂  Edit", false);
-        editor.setOnClickListener(v -> startActivity(new Intent(this, EditorActivity.class)));
-        header.addView(editor, Ui.margins(Ui.lp(Ui.WRAP, Ui.WRAP), this, 0, 0, 6, 0));
-        header.addView(settings);
-        root.addView(header, Ui.lp(Ui.MATCH, Ui.WRAP));
+        LinearLayout bar = Ui.row(this);
+        bar.setPadding(dp(20), dp(6), dp(8), dp(6));
+        bar.addView(Ui.text(this, "Downloads", 27, Ui.FG, true), Ui.lp(0, Ui.WRAP, 1));
+        View edit = Ui.iconButton(this, R.drawable.ic_scissors, "Edit and convert files");
+        edit.setOnClickListener(v -> startActivity(new Intent(this, EditorActivity.class)));
+        bar.addView(edit);
+        View opts = Ui.iconButton(this, R.drawable.ic_sliders_horizontal, "Options");
+        opts.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
+        bar.addView(opts);
+        root.addView(bar);
+        headLine = Ui.line(this);
+        headLine.setAlpha(0);
+        root.addView(headLine);
 
         ListView list = new ListView(this);
         list.setDivider(null);
-        list.setDividerHeight(0);
         list.setSelector(android.R.color.transparent);
         list.setClipToPadding(false);
-        list.setPadding(dp(14), 0, dp(14), dp(24));
+        list.setPadding(0, 0, 0, dp(28));
+        list.setVerticalScrollBarEnabled(false);
         list.addHeaderView(buildTop(), null, false);
-        emptyView = Ui.text(this, "Your queue is empty.\nPaste a link above, or share one to yt-dlp Studio from YouTube, your browser, SoundCloud…", 14, Ui.DIM, false);
-        emptyView.setGravity(Gravity.CENTER);
-        emptyView.setPadding(dp(20), dp(36), dp(20), dp(36));
+        emptyView = Ui.empty(this, R.drawable.ic_download, "Nothing downloaded yet",
+                "Paste a link above, or tap Share in YouTube, Instagram or your browser and pick yt-dlp Studio.");
         list.addFooterView(emptyView, null, false);
         list.setAdapter(adapter);
+        list.setOnScrollListener(new AbsListView.OnScrollListener() {
+            @Override
+            public void onScrollStateChanged(AbsListView v, int s) {
+                if (s != SCROLL_STATE_IDLE) hideKeyboard();
+            }
+
+            @Override
+            public void onScroll(AbsListView v, int first, int n, int total) {
+                View c = v.getChildAt(0);
+                headLine.setAlpha(first > 0 || (c != null && c.getTop() < 0) ? 1 : 0);
+            }
+        });
         root.addView(list, Ui.lp(Ui.MATCH, 0, 1));
         return root;
     }
 
     private View buildTop() {
         LinearLayout top = Ui.column(this);
-        top.setPadding(0, dp(14), 0, 0);
+        top.setPadding(dp(20), dp(8), dp(20), 0);
 
-        // link card
-        LinearLayout card = Ui.card(this);
-        urlBox = Ui.edit(this, "Paste links here (one per line)…  or  ytsearch5:lofi mix", true);
-        card.addView(urlBox, Ui.lp(Ui.MATCH, Ui.WRAP));
-        LinearLayout btns = Ui.row(this);
-        Button paste = Ui.button(this, "Paste", false);
-        paste.setOnClickListener(v -> paste());
-        Button inspect = Ui.button(this, "Formats…", false);
-        inspect.setOnClickListener(v -> inspect());
-        Button add = Ui.button(this, "＋  Add to queue", true);
-        add.setOnClickListener(v -> addFromBox());
-        btns.addView(paste, Ui.margins(Ui.lp(Ui.WRAP, Ui.WRAP), this, 0, 0, 8, 0));
-        btns.addView(inspect, Ui.margins(Ui.lp(Ui.WRAP, Ui.WRAP), this, 0, 0, 8, 0));
-        btns.addView(add, Ui.lp(0, Ui.WRAP, 1));
-        card.addView(btns, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 10, 0, 0));
+        // engine status: only there while it has something to say
+        LinearLayout er = Ui.row(this);
+        ProgressBar sp = new ProgressBar(this);
+        sp.setIndeterminateTintList(ColorStateList.valueOf(Ui.ACCENT));
+        engineSpin = sp;
+        er.addView(sp, Ui.margins(Ui.lp(dp(18), dp(18)), this, 0, 0, 10, 0));
+        engineText = Ui.text(this, "", 14, Ui.MUTED, false);
+        er.addView(engineText, Ui.lp(0, Ui.WRAP, 1));
+        engineRow = er;
+        top.addView(er, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 0, 0, 12));
 
-        // quick mode chips
-        LinearLayout chips = Ui.row(this);
-        chipVideo = Ui.chip(this, "▣ Video", true);
-        chipAudio = Ui.chip(this, "♫ Audio", false);
-        chipVideoOnly = Ui.chip(this, "▢ Mute", false);
-        chipVideo.setOnClickListener(v -> setMode("video"));
-        chipAudio.setOnClickListener(v -> setMode("audio"));
-        chipVideoOnly.setOnClickListener(v -> setMode("videoonly"));
-        chips.addView(chipVideo, Ui.margins(Ui.lp(Ui.WRAP, Ui.WRAP), this, 0, 0, 6, 0));
-        chips.addView(chipAudio, Ui.margins(Ui.lp(Ui.WRAP, Ui.WRAP), this, 0, 0, 6, 0));
-        chips.addView(chipVideoOnly, Ui.margins(Ui.lp(Ui.WRAP, Ui.WRAP), this, 0, 0, 6, 0));
-        quick = Ui.spinner(this, QUALITY_LABELS);
-        chips.addView(quick, Ui.lp(0, dp(40), 1));
-        card.addView(chips, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 12, 0, 0));
-        quick.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+        // link field
+        LinearLayout field = Ui.row(this);
+        field.setBackground(Ui.round(this, Ui.SURFACE, 14, Ui.LINE));
+        field.setPadding(dp(16), 0, dp(4), 0);
+        field.addView(Ui.icon(this, R.drawable.ic_link, Ui.MUTED, 20));
+        urlBox = Ui.edit(this, "Paste a link or search YouTube", true);
+        urlBox.setBackground(null);
+        urlBox.setPadding(dp(12), dp(15), dp(4), dp(15));
+        urlBox.setOnFocusChangeListener((v, f) -> field.setBackground(Ui.round(this, Ui.SURFACE, 14, f ? Ui.ACCENT : Ui.LINE)));
+        field.addView(urlBox, Ui.lp(0, Ui.WRAP, 1));
+        urlEnd = Ui.iconButton(this, R.drawable.ic_x, "Clear");
+        urlEnd.setOnClickListener(v -> urlBox.setText(""));
+        field.addView(urlEnd);
+        urlBox.addTextChangedListener(new TextWatcher() {
             @Override
-            public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
-                if (quickBinding) return;
-                Opts o = mgr.opts;
-                if (o.mode.equals("audio")) o.audioFormat = AUDIO_VALUES[pos];
-                else o.quality = QUALITY_VALUES[pos];
-                mgr.saveOpts();
-                updateSummary();
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {
             }
 
             @Override
-            public void onNothingSelected(AdapterView<?> p) {
+            public void onTextChanged(CharSequence s, int a, int b, int c) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                syncGo();
             }
         });
-        summaryLabel = Ui.text(this, "", 12.5f, Ui.MUTED, false);
-        summaryLabel.setPadding(dp(2), dp(8), 0, 0);
-        summaryLabel.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
-        card.addView(summaryLabel);
-        top.addView(card, Ui.lp(Ui.MATCH, Ui.WRAP));
+        top.addView(field, Ui.lp(Ui.MATCH, Ui.WRAP));
 
-        // save-to card
-        LinearLayout dest = Ui.card(this);
-        LinearLayout drow = Ui.row(this);
-        LinearLayout dcol = Ui.column(this);
-        dcol.addView(Ui.sectionTitle(this, "Save to"));
-        destLabel = Ui.text(this, "", 14.5f, Ui.FG, false);
-        destLabel.setPadding(0, 0, 0, 0);
-        dcol.addView(destLabel);
-        drow.addView(dcol, Ui.lp(0, Ui.WRAP, 1));
-        Button change = Ui.button(this, "Change folder", true);
-        change.setOnClickListener(v -> pickFolder());
-        change.setOnLongClickListener(v -> {
-            mgr.setDest("");
+        modes = new Segmented(this, new int[]{R.drawable.ic_film, R.drawable.ic_music, R.drawable.ic_volume_x},
+                new String[]{"Video", "Audio", "No sound"}, 0, i -> {
+            mgr.opts.mode = MODES[i];
+            mgr.saveOpts();
             syncControls();
-            toast("Saving to Download/" + Storage.DEFAULT_SUBDIR);
-            return true;
         });
-        drow.addView(change);
-        dest.addView(drow);
-        top.addView(dest, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 10, 0, 0));
+        top.addView(modes, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 10, 0, 0));
+
+        quality = new ValueRow(this, 0, "Quality", "", this::pickQuality);
+        dest = new ValueRow(this, 0, "Save to", "", this::folderSheet);
+        top.addView(ValueRow.group(this, quality, dest), Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 10, 0, 0));
+
+        LinearLayout acts = Ui.row(this);
+        go = new Btn(this, "Paste link", R.drawable.ic_clipboard_paste, Btn.PRIMARY);
+        go.setOnClickListener(v -> {
+            if (urlBox.getText().toString().trim().isEmpty()) paste();
+            else addFromBox();
+        });
+        acts.addView(go, Ui.lp(0, dp(52), 1));
+        Btn pick = new Btn(this, "Formats", R.drawable.ic_list_filter, Btn.TONAL);
+        Ui.describe(pick, "See every format this link offers");
+        pick.setOnClickListener(v -> inspect());
+        acts.addView(pick, Ui.margins(Ui.lp(Ui.WRAP, dp(52)), this, 10, 0, 0, 0));
+        top.addView(acts, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 12, 0, 0));
 
         // queue header
         LinearLayout qh = Ui.row(this);
-        qh.setPadding(dp(2), dp(18), 0, dp(8));
+        qh.setPadding(0, dp(26), 0, dp(4));
         LinearLayout qt = Ui.column(this);
-        qt.addView(Ui.text(this, "Queue", 18, Ui.FG, true));
-        countLabel = Ui.text(this, "", 12.5f, Ui.MUTED, false);
-        qt.addView(countLabel);
+        queueTitle = Ui.text(this, "Queue", 18, Ui.FG, true);
+        qt.addView(queueTitle);
+        queueInfo = Ui.text(this, "", 13.5f, Ui.MUTED, false);
+        queueInfo.setPadding(0, dp(3), 0, 0);
+        qt.addView(queueInfo);
         qh.addView(qt, Ui.lp(0, Ui.WRAP, 1));
-        Button minus = Ui.button(this, "−", false);
-        Button plus = Ui.button(this, "+", false);
-        parallelLabel = Ui.text(this, "", 13, Ui.FG, true);
-        parallelLabel.setGravity(Gravity.CENTER);
-        minus.setOnClickListener(v -> {
-            mgr.setMaxParallel(mgr.maxParallel - 1);
-            syncControls();
-        });
-        plus.setOnClickListener(v -> {
-            mgr.setMaxParallel(mgr.maxParallel + 1);
-            syncControls();
-        });
-        qh.addView(minus, Ui.lp(dp(44), Ui.WRAP));
-        qh.addView(parallelLabel, Ui.lp(dp(76), Ui.WRAP));
-        qh.addView(plus, Ui.lp(dp(44), Ui.WRAP));
-        top.addView(qh, Ui.lp(Ui.MATCH, Ui.WRAP));
-
-        LinearLayout qa = Ui.row(this);
-        Button start = Ui.button(this, "▶  Start", true);
-        start.setOnClickListener(v -> mgr.startAll());
-        Button pause = Ui.button(this, "⏸  Pause all", false);
-        pause.setOnClickListener(v -> mgr.pauseAll());
-        Button clear = Ui.button(this, "Clear finished", false);
-        clear.setOnClickListener(v -> mgr.clearFinished());
-        qa.addView(start, Ui.margins(Ui.lp(0, Ui.WRAP, 1), this, 0, 0, 6, 0));
-        qa.addView(pause, Ui.margins(Ui.lp(0, Ui.WRAP, 1), this, 0, 0, 6, 0));
-        qa.addView(clear, Ui.lp(0, Ui.WRAP, 1));
-        top.addView(qa, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 0, 0, 10));
+        parallel = new Btn(this, "", R.drawable.ic_layers, Btn.TONAL).small();
+        Ui.describe(parallel, "How many download at the same time");
+        parallel.setOnClickListener(v -> pickParallel());
+        qh.addView(parallel);
+        runAll = Ui.iconButton(this, R.drawable.ic_pause, "Pause all");
+        qh.addView(runAll);
+        View more = Ui.iconButton(this, R.drawable.ic_ellipsis_vertical, "Queue actions");
+        more.setOnClickListener(v -> queueSheet());
+        LinearLayout.LayoutParams mp = Ui.lp(dp(46), dp(46));
+        mp.setMarginEnd(-dp(12));
+        qh.addView(more, mp);
+        queueHead = qh;
+        top.addView(qh);
         return top;
     }
 
-    private int dp(float v) {
-        return Ui.dp(this, v);
+    private void hideKeyboard() {
+        InputMethodManager im = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (im != null) im.hideSoftInputFromWindow(urlBox.getWindowToken(), 0);
+        urlBox.clearFocus();
     }
 
-    private void toast(String s) {
-        Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
-    }
-
-    // ───────────────────────────────────────────── state → UI
-    private void setMode(String mode) {
-        mgr.opts.mode = mode;
-        mgr.saveOpts();
-        syncControls();
-    }
-
+    // ───────────────────────────────────────────── controls
     private void syncControls() {
         Opts o = mgr.opts;
-        Ui.styleChip(this, chipVideo, o.mode.equals("video"));
-        Ui.styleChip(this, chipAudio, o.mode.equals("audio"));
-        Ui.styleChip(this, chipVideoOnly, o.mode.equals("videoonly"));
-        quickBinding = true;
-        if (o.mode.equals("audio")) {
-            quick.setAdapter(Ui.spinnerAdapter(this, AUDIO_LABELS));
-            quick.setSelection(Math.max(0, indexOf(AUDIO_VALUES, o.audioFormat)), false);
-        } else {
-            quick.setAdapter(Ui.spinnerAdapter(this, QUALITY_LABELS));
-            quick.setSelection(Math.max(0, indexOf(QUALITY_VALUES, o.quality)), false);
-        }
-        quick.setEnabled(!o.mode.equals("custom"));
-        quick.post(() -> quickBinding = false);
-        destLabel.setText(Storage.label(mgr.destUri));
-        parallelLabel.setText(mgr.maxParallel + " at once");
-        updateSummary();
+        modes.set(indexOf(MODES, o.mode), false);
+        boolean audio = o.mode.equals("audio");
+        String q = audio ? AUDIO_LABELS[Math.max(0, indexOf(AUDIO_VALUES, o.audioFormat))]
+                : o.mode.equals("custom") ? "Custom format" : QUALITY_LABELS[Math.max(0, indexOf(QUALITY_VALUES, o.quality))];
+        if (!audio && !o.mode.equals("custom") && o.mode.equals("video"))
+            q += ", " + (o.container.equals("Auto") ? o.merge : o.container).toUpperCase(Locale.ROOT);
+        quality.set(q);
+        dest.set(Storage.label(mgr.destUri));
+        parallel.setText(mgr.maxParallel + " at once");
+        syncGo();
     }
 
-    private void updateSummary() {
-        summaryLabel.setText(mgr.opts.summary() + "   ·   more options ›");
+    private void syncGo() {
+        String s = urlBox.getText().toString().trim();
+        int n = Fmt.urls(s).size();
+        urlEnd.setVisibility(s.isEmpty() ? View.INVISIBLE : View.VISIBLE);
+        go.setText(s.isEmpty() ? "Paste link" : n > 1 ? "Download " + n + " links" : "Download");
+        go.setIcon(s.isEmpty() ? R.drawable.ic_clipboard_paste : R.drawable.ic_download);
+    }
+
+    private void pickQuality() {
+        Opts o = mgr.opts;
+        if (o.mode.equals("custom")) {
+            startActivity(new Intent(this, SettingsActivity.class).putExtra(SettingsActivity.EXTRA_GROUP, "video"));
+            return;
+        }
+        boolean audio = o.mode.equals("audio");
+        String[] v = audio ? AUDIO_VALUES : QUALITY_VALUES;
+        Sheet.choose(this, audio ? "Audio format" : "Highest quality", audio ? AUDIO_LABELS : QUALITY_LABELS, null,
+                Math.max(0, indexOf(v, audio ? o.audioFormat : o.quality)), i -> {
+                    if (audio) o.audioFormat = v[i];
+                    else o.quality = v[i];
+                    mgr.saveOpts();
+                    syncControls();
+                });
+    }
+
+    private void folderSheet() {
+        Sheet s = new Sheet(this).title("Save to").message(Storage.label(mgr.destUri));
+        s.item(R.drawable.ic_folder_open, "Choose another folder", "On this phone or an SD card", this::pickFolder);
+        if (!mgr.destUri.isEmpty()) s.item(R.drawable.ic_undo_2, "Use the default folder", "Download/" + Storage.DEFAULT_SUBDIR, () -> {
+            mgr.setDest("");
+            syncControls();
+        });
+        s.show();
+    }
+
+    private void pickParallel() {
+        String[] n = new String[8];
+        for (int i = 0; i < 8; i++) n[i] = i == 0 ? "One at a time" : (i + 1) + " at once";
+        Sheet.choose(this, "Downloads at the same time", n, null, mgr.maxParallel - 1, i -> {
+            mgr.setMaxParallel(i + 1);
+            syncControls();
+        });
+    }
+
+    private void queueSheet() {
+        List<Job> l = visible();
+        int failed = 0, done = 0;
+        for (Job j : l) {
+            if (j.status == Job.St.ERROR) failed++;
+            if (j.isDone() || j.status == Job.St.CANCELLED) done++;
+        }
+        Sheet s = new Sheet(this).title("Queue");
+        if (failed > 0) s.item(R.drawable.ic_rotate_cw, "Retry " + failed + " failed", null, () -> {
+            for (Job j : mgr.snapshot()) if (j.status == Job.St.ERROR) mgr.retry(j);
+        });
+        if (done > 0) s.item(R.drawable.ic_list_checks, "Clear finished", "Saved files stay on your phone", () -> {
+            List<Job> gone = new ArrayList<>();
+            for (Job j : visible()) if (j.isDone() || j.status == Job.St.CANCELLED) gone.add(j);
+            removeWithUndo(gone);
+        });
+        s.item(R.drawable.ic_layers, "Downloads at the same time", mgr.maxParallel == 1 ? "One" : mgr.maxParallel + " at once", this::pickParallel);
+        s.show();
     }
 
     static int indexOf(String[] a, String v) {
@@ -289,38 +341,71 @@ public final class MainActivity extends Activity implements DownloadManager.List
         return -1;
     }
 
+    private List<Job> visible() {
+        List<Job> l = new ArrayList<>();
+        for (Job j : mgr.snapshot()) if (!hidden.contains(j.id)) l.add(j);
+        return l;
+    }
+
+    private void removeWithUndo(List<Job> gone) {
+        if (gone.isEmpty()) return;
+        Snack.flush();
+        for (Job j : gone) {
+            hidden.add(j.id);
+            if (j.isActive() || j.status == Job.St.QUEUED) mgr.pause(j);
+        }
+        onChanged();
+        Runnable undo = () -> {
+            for (Job j : gone) hidden.remove(j.id);
+            onChanged();
+        };
+        Snack.show(this, gone.size() == 1 ? "Removed from the list" : "Removed " + gone.size() + " items", "Undo", undo, () -> {
+            for (Job j : gone) {
+                hidden.remove(j.id);
+                Thumbs.forget(this, j);
+                mgr.remove(j);
+            }
+        });
+    }
+
     @Override
     public void onChanged() {
-        List<Job> list = mgr.snapshot();
+        List<Job> list = visible();
         adapter.set(list);
-        int active = 0, queued = 0, done = 0, failed = 0;
+        int active = 0, queued = 0, paused = 0, failed = 0;
         double speed = 0;
         for (Job j : list) {
             if (j.isActive()) {
                 active++;
                 speed += j.speed;
             } else if (j.status == Job.St.QUEUED) queued++;
-            else if (j.isDone()) done++;
+            else if (j.status == Job.St.PAUSED) paused++;
             else if (j.status == Job.St.ERROR) failed++;
         }
         List<String> parts = new ArrayList<>();
-        if (active > 0) parts.add(active + " active");
-        if (queued > 0) parts.add(queued + " queued");
-        if (done > 0) parts.add(done + " done");
+        if (active > 0) parts.add(active + " downloading");
+        if (queued > 0) parts.add(queued + " waiting");
+        if (paused > 0) parts.add(paused + " paused");
         if (failed > 0) parts.add(failed + " failed");
-        if (speed > 0) parts.add("↓ " + Fmt.size(speed) + "/s");
-        countLabel.setText(parts.isEmpty() ? "Nothing yet" : TextUtils.join("  ·  ", parts));
+        if (speed > 0) parts.add(Fmt.size(speed) + "/s");
+        queueInfo.setText(parts.isEmpty() ? list.size() + (list.size() == 1 ? " item" : " items") : TextUtils.join(", ", parts));
+        queueHead.setVisibility(list.isEmpty() ? View.GONE : View.VISIBLE);
         emptyView.setVisibility(list.isEmpty() ? View.VISIBLE : View.GONE);
-        if (!mgr.engineError.isEmpty()) {
-            subtitle.setText(mgr.engineError);
-            subtitle.setTextColor(Ui.RED);
-        } else if (mgr.engineReady) {
-            subtitle.setText("yt-dlp " + mgr.ytdlpVersion + "  ·  FFmpeg ready");
-            subtitle.setTextColor(Ui.GREEN);
-        } else {
-            subtitle.setText("Preparing engine (first launch takes a moment)…");
-            subtitle.setTextColor(Ui.MUTED);
-        }
+        boolean running = active > 0;
+        runAll.setVisibility(running || queued + paused > 0 ? View.VISIBLE : View.GONE);
+        Ui.setIcon(runAll, running ? R.drawable.ic_pause : R.drawable.ic_play, Ui.FG);
+        Ui.describe(runAll, running ? "Pause all" : "Start all");
+        runAll.setOnClickListener(v -> {
+            Ui.tick(v);
+            if (running) mgr.pauseAll();
+            else mgr.startAll();
+        });
+
+        engineRow.setVisibility(mgr.engineReady ? View.GONE : View.VISIBLE);
+        boolean bad = !mgr.engineError.isEmpty();
+        engineSpin.setVisibility(bad ? View.GONE : View.VISIBLE);
+        engineText.setText(bad ? mgr.engineError : "Getting ready. The first start takes a few seconds.");
+        engineText.setTextColor(bad ? Ui.RED : Ui.MUTED);
         promptLogin(list);
     }
 
@@ -377,7 +462,7 @@ public final class MainActivity extends Activity implements DownloadManager.List
         startActivityForResult(LoginActivity.intent(this, s, importFile), REQ_LOGIN);
     }
 
-    /** Dialog buttons that work the same for a queued download and for the format picker. */
+    /** Buttons that work the same for a queued download and for the format picker. */
     private abstract class Fixes implements ProblemDialog.Actions {
         private final String url;
 
@@ -392,9 +477,9 @@ public final class MainActivity extends Activity implements DownloadManager.List
 
         @Override
         public void updateAndRetry() {
-            toast("Updating yt-dlp…");
+            say("Updating yt-dlp");
             mgr.updateYtdlp(msg -> {
-                toast(msg);
+                say(msg);
                 if (!isFinishing()) retry();
             });
         }
@@ -404,13 +489,13 @@ public final class MainActivity extends Activity implements DownloadManager.List
             try {
                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
             } catch (Exception e) {
-                toast("No browser found");
+                say("No browser found");
             }
         }
 
         @Override
-        public void options() {
-            startActivity(new Intent(MainActivity.this, SettingsActivity.class));
+        public void options(String group) {
+            startActivity(new Intent(MainActivity.this, SettingsActivity.class).putExtra(SettingsActivity.EXTRA_GROUP, group));
         }
 
         @Override
@@ -420,7 +505,7 @@ public final class MainActivity extends Activity implements DownloadManager.List
     }
 
     void inspectFailed(String url, String err) {
-        problemDlg = ProblemDialog.show(this, Problem.of(err, url, Accounts.signedIn(this, url)), url, null, err, new Fixes(url) {
+        problemDlg = ProblemDialog.show(this, Problem.of(err, url, Accounts.signedIn(this, url)), url, url, err, new Fixes(url) {
             @Override
             public void signIn(Site s, boolean importFile) {
                 inspectAfterLogin = url;
@@ -434,8 +519,7 @@ public final class MainActivity extends Activity implements DownloadManager.List
 
             @Override
             public void retryWithPassword(String password) {
-                List<String> one = Collections.singletonList(url);
-                if (mgr.add(one, mgr.opts, null, password) > 0) toast("Added to the queue");
+                if (mgr.add(Collections.singletonList(url), mgr.opts, null, password) > 0) say("Added to the queue");
             }
 
             @Override
@@ -449,76 +533,71 @@ public final class MainActivity extends Activity implements DownloadManager.List
     private void paste() {
         ClipboardManager cm = getSystemService(ClipboardManager.class);
         ClipData cd = cm == null ? null : cm.getPrimaryClip();
-        if (cd == null || cd.getItemCount() == 0) {
-            toast("Clipboard is empty");
-            return;
-        }
-        CharSequence t = cd.getItemAt(0).coerceToText(this);
+        CharSequence t = cd == null || cd.getItemCount() == 0 ? null : cd.getItemAt(0).coerceToText(this);
         List<String> urls = Fmt.urls(t == null ? "" : t.toString());
         if (urls.isEmpty()) {
-            toast("No link in the clipboard");
+            say("No link copied yet. Copy one, then tap Paste link.");
             return;
         }
-        String cur = urlBox.getText().toString().trim();
-        urlBox.setText(cur.isEmpty() ? TextUtils.join("\n", urls) : cur + "\n" + TextUtils.join("\n", urls));
+        urlBox.setText(TextUtils.join("\n", urls));
         urlBox.setSelection(urlBox.getText().length());
     }
 
+    /** Links in the box, or a YouTube search when it's just words. */
+    private List<String> typed() {
+        String s = urlBox.getText().toString().trim();
+        List<String> urls = Fmt.urls(s);
+        if (urls.isEmpty() && !s.isEmpty() && !s.contains("\n")) urls = Collections.singletonList("ytsearch1:" + s);
+        return urls;
+    }
+
     private void addFromBox() {
-        List<String> urls = Fmt.urls(urlBox.getText().toString());
-        if (urls.isEmpty()) {
-            toast("Paste a link first");
-            return;
-        }
+        List<String> urls = typed();
+        if (urls.isEmpty()) return;
+        hideKeyboard();
         add(urls, mgr.opts, null);
         urlBox.setText("");
     }
 
     private void add(List<String> urls, Opts o, String title) {
         int n = mgr.add(urls, o, title);
-        if (n == 0) toast("Already in the queue");
-        else toast("Added " + n + (n == 1 ? " item" : " items") + " · " + o.summary());
-        if (!mgr.autostart) toast("Press ▶ Start to begin");
+        if (n == 0) say("Already in the queue");
+        else if (!mgr.autostart) Snack.show(this, n == 1 ? "Added to the queue" : "Added " + n + " items", "Start", mgr::startAll, null);
+        else if (n > 1) say("Added " + n + " items");
+        onChanged();
     }
 
     private void handleIntent(Intent in) {
         if (in == null || !Intent.ACTION_SEND.equals(in.getAction())) return;
-        String text = in.getStringExtra(Intent.EXTRA_TEXT);
         String subject = in.getStringExtra(Intent.EXTRA_SUBJECT);
-        List<String> urls = Fmt.urls(text);
+        List<String> urls = Fmt.urls(in.getStringExtra(Intent.EXTRA_TEXT));
         setIntent(new Intent(this, MainActivity.class));
         if (urls.isEmpty()) {
-            toast("No link found in what was shared");
+            getWindow().getDecorView().post(() -> say("There was no link in what you shared"));
             return;
         }
         Opts video = mgr.opts.copy();
         if (video.mode.equals("audio") || video.mode.equals("custom")) video.mode = "video";
         Opts audio = mgr.opts.copy();
         audio.mode = "audio";
-        String[] items = {
-                "▣   Video  ·  " + video.summary(),
-                "♫   Audio  ·  " + audio.summary(),
-                "⚙   Choose exact format…",
-                "Just paste into the box"};
-        new AlertDialog.Builder(this)
-                .setTitle(urls.size() == 1 ? (subject != null && !subject.isEmpty() ? subject : urls.get(0)) : urls.size() + " links")
-                .setItems(items, (d, w) -> {
-                    String title = urls.size() == 1 ? subject : null;
-                    if (w == 0) add(urls, video, title);
-                    else if (w == 1) add(urls, audio, title);
-                    else if (w == 2) Inspect.show(this, urls.get(0));
-                    else urlBox.setText(TextUtils.join("\n", urls));
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
+        String title = urls.size() == 1 ? subject : null;
+        Site site = Site.of(urls.get(0));
+        Sheet s = new Sheet(this).title(urls.size() > 1 ? "Download " + urls.size() + " links"
+                : subject != null && !subject.isEmpty() ? subject : "Download from " + (site == null ? "link" : site.name));
+        s.item(R.drawable.ic_film, "Video", video.summary(), () -> add(urls, video, title));
+        s.item(R.drawable.ic_music, "Audio", audio.summary(), () -> add(urls, audio, title));
+        if (urls.size() == 1) s.item(R.drawable.ic_list_filter, "Choose a format", "See every quality this link offers", () -> Inspect.show(this, urls.get(0)));
+        s.item(R.drawable.ic_text_cursor_input, "Just put the link in the box", null, () -> urlBox.setText(TextUtils.join("\n", urls)));
+        s.show();
     }
 
     private void inspect() {
-        List<String> urls = Fmt.urls(urlBox.getText().toString());
+        List<String> urls = typed();
         if (urls.isEmpty()) {
-            toast("Paste a link first");
+            say("Paste a link first");
             return;
         }
+        hideKeyboard();
         Inspect.show(this, urls.get(0));
     }
 
@@ -527,7 +606,7 @@ public final class MainActivity extends Activity implements DownloadManager.List
         urlBox.setText("");
     }
 
-    // ───────────────────────────────────────────── folder + permissions
+    // ───────────────────────────────────────────── folder & permissions
     private void pickFolder() {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
@@ -535,7 +614,7 @@ public final class MainActivity extends Activity implements DownloadManager.List
         try {
             startActivityForResult(i, REQ_TREE);
         } catch (ActivityNotFoundException e) {
-            toast("No folder picker available on this device");
+            say("This phone has no folder picker");
         }
     }
 
@@ -549,7 +628,7 @@ public final class MainActivity extends Activity implements DownloadManager.List
             if (key == null) return;
             Site s = Site.byKey(key);
             int n = mgr.retryAfterLogin(s);
-            toast("Signed in to " + s.name + (n > 0 ? " · retrying " + n + (n == 1 ? " download" : " downloads") : ""));
+            say("Signed in to " + s.name + (n > 0 ? ". Retrying " + n + (n == 1 ? " download." : " downloads.") : ""));
             if (again != null) Inspect.show(this, again);
             return;
         }
@@ -562,7 +641,7 @@ public final class MainActivity extends Activity implements DownloadManager.List
             }
             mgr.setDest(uri.toString());
             syncControls();
-            toast("Downloads will be saved to " + Storage.label(uri.toString()));
+            say("Saving to " + Storage.label(uri.toString()));
         }
     }
 
@@ -575,14 +654,14 @@ public final class MainActivity extends Activity implements DownloadManager.List
         if (!need.isEmpty()) requestPermissions(need.toArray(new String[0]), 1);
     }
 
-    // ───────────────────────────────────────────── job actions
+    // ───────────────────────────────────────────── one item
     private void openOutput(Job j) {
         List<String[]> outs;
         synchronized (j.outputs) {
             outs = new ArrayList<>(j.outputs);
         }
         if (outs.isEmpty()) {
-            toast("No saved file for this item");
+            say("There's no saved file for this item");
             return;
         }
         if (outs.size() == 1) {
@@ -591,17 +670,13 @@ public final class MainActivity extends Activity implements DownloadManager.List
         }
         String[] names = new String[outs.size()];
         for (int i = 0; i < names.length; i++) names[i] = outs.get(i)[0];
-        new AlertDialog.Builder(this).setTitle("Open").setItems(names, (d, w) -> view(outs.get(w))).show();
+        Sheet.choose(this, "Open a file", names, null, -1, i -> view(outs.get(i)));
     }
 
     private void editOutputs(Job j) {
         ArrayList<String> uris = new ArrayList<>();
         synchronized (j.outputs) {
             for (String[] o : j.outputs) uris.add(o[1]);
-        }
-        if (uris.isEmpty()) {
-            toast("No saved file for this item");
-            return;
         }
         startActivity(new Intent(this, EditorActivity.class).putStringArrayListExtra(EditorActivity.EXTRA_URIS, uris));
     }
@@ -613,7 +688,7 @@ public final class MainActivity extends Activity implements DownloadManager.List
         try {
             startActivity(Intent.createChooser(i, out[0]));
         } catch (Exception e) {
-            toast("No app can open this file");
+            say("No app on this phone can open this file");
         }
     }
 
@@ -626,90 +701,65 @@ public final class MainActivity extends Activity implements DownloadManager.List
                 if (j.outputs.size() == 1 && o.length > 2) mime = o[2];
             }
         }
-        if (uris.isEmpty()) {
-            toast("Nothing to share yet");
-            return;
-        }
-        Intent i;
-        if (uris.size() == 1) {
-            i = new Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris.get(0));
-        } else {
-            i = new Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
-        }
+        Intent i = uris.size() == 1 ? new Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris.get(0))
+                : new Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
         i.setType(mime);
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         startActivity(Intent.createChooser(i, "Share"));
     }
 
-    private void showLog(Job j) {
-        ScrollView sv = new ScrollView(this);
-        TextView t = Ui.text(this, j.logText() + (j.error.isEmpty() ? "" : "\nERROR: " + j.error), 11.5f, Ui.FG, false);
-        t.setTypeface(Typeface.MONOSPACE);
-        t.setTextIsSelectable(true);
-        t.setPadding(dp(16), dp(10), dp(16), dp(10));
-        sv.addView(t);
-        sv.post(() -> sv.fullScroll(View.FOCUS_DOWN));
-        new AlertDialog.Builder(this)
-                .setTitle(j.title)
-                .setView(sv)
-                .setPositiveButton("Close", null)
-                .setNeutralButton("Copy", (d, w) -> copy("log", t.getText().toString()))
-                .show();
-    }
-
-    private void copy(String label, String s) {
-        ClipboardManager cm = getSystemService(ClipboardManager.class);
-        if (cm != null) cm.setPrimaryClip(ClipData.newPlainText(label, s));
-        toast("Copied");
-    }
-
-    private void more(View anchor, Job j) {
-        PopupMenu pm = new PopupMenu(this, anchor);
-        android.view.Menu m = pm.getMenu();
-        if (j.isDone()) {
-            m.add(0, 1, 0, "Open");
-            m.add(0, 2, 0, "Share");
-            m.add(0, 12, 0, "Crop / trim / convert…");
-        }
-        if (j.isActive()) {
-            m.add(0, 3, 0, "Pause");
-            m.add(0, 6, 0, "Cancel");
-        }
-        if (j.status == Job.St.PAUSED || j.status == Job.St.CANCELLED) m.add(0, 4, 0, "Resume");
-        if (!j.isActive()) m.add(0, 5, 0, "Retry / download again");
-        if (j.status == Job.St.QUEUED || j.status == Job.St.PAUSED) m.add(0, 6, 0, "Cancel");
-        if (!j.isActive()) m.add(0, 10, 0, "Apply current options");
-        if (j.status == Job.St.ERROR || (j.status == Job.St.PARTIAL && !j.error.isEmpty())) m.add(0, 13, 0, "What went wrong?");
+    private void more(Job j) {
+        Sheet s = new Sheet(this);
+        LinearLayout head = Ui.row(this);
+        ThumbView tv = new ThumbView(this);
+        tv.setArt(Thumbs.get(this, j, () -> {
+        }), j.opts.mode.equals("audio") ? R.drawable.ic_music : R.drawable.ic_film);
+        head.addView(tv, Ui.margins(Ui.lp(dp(84), dp(48)), this, 0, 0, 14, 0));
+        LinearLayout col = Ui.column(this);
+        TextView t = Ui.text(this, j.title, 16, Ui.FG, true);
+        t.setMaxLines(2);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        col.addView(t);
         Site site = Site.of(j.url);
-        if (site != null && !j.isActive() && !j.isDone()) m.add(0, 14, 0, "Sign in to " + site.name + "…");
-        m.add(0, 7, 0, "Show log");
-        m.add(0, 8, 0, "Copy link");
-        m.add(0, 9, 0, "Move to top");
-        m.add(0, 11, 0, "Remove from list");
-        pm.setOnMenuItemClickListener(it -> {
-            switch (it.getItemId()) {
-                case 1: openOutput(j); break;
-                case 2: shareOutput(j); break;
-                case 3: mgr.pause(j); break;
-                case 4: mgr.resume(j); break;
-                case 5: mgr.retry(j); break;
-                case 6: mgr.cancel(j); break;
-                case 7: showLog(j); break;
-                case 8: copy("link", j.url); break;
-                case 9: mgr.moveToTop(j); break;
-                case 10: j.opts = mgr.opts.copy(); mgr.save(); onChanged(); toast("Options applied — press Retry/Resume"); break;
-                case 11: mgr.remove(j); break;
-                case 12: editOutputs(j); break;
-                case 13: showProblem(j); break;
-                case 14: login(site, false); break;
-                default: break;
-            }
-            return true;
+        TextView sub = Ui.text(this, (site == null ? "" : site.name + ", ") + j.opts.summary() + (j.size.isEmpty() ? "" : ", " + j.size), 13.5f, Ui.MUTED, false);
+        sub.setPadding(0, dp(4), 0, 0);
+        col.addView(sub);
+        head.addView(col, Ui.lp(0, Ui.WRAP, 1));
+        s.header(head);
+
+        boolean files;
+        synchronized (j.outputs) {
+            files = !j.outputs.isEmpty();
+        }
+        if (files) {
+            s.item(R.drawable.ic_square_play, "Open", null, () -> openOutput(j));
+            s.item(R.drawable.ic_share_2, "Share", null, () -> shareOutput(j));
+            s.item(R.drawable.ic_scissors, "Crop, trim or convert", null, () -> editOutputs(j));
+            s.divider();
+        }
+        if (j.status == Job.St.ERROR || (j.status == Job.St.PARTIAL && !j.error.isEmpty()))
+            s.item(R.drawable.ic_triangle_alert, "What went wrong", problemOf(j).title, () -> showProblem(j));
+        if (site != null && !j.isActive() && !j.isDone())
+            s.item(R.drawable.ic_log_in, "Sign in to " + site.name, "For private or members-only content", () -> login(site, false));
+        if (j.isActive()) s.item(R.drawable.ic_pause, "Pause", null, () -> mgr.pause(j));
+        if (j.status == Job.St.PAUSED || j.status == Job.St.CANCELLED) s.item(R.drawable.ic_play, "Resume", null, () -> mgr.resume(j));
+        if (j.status == Job.St.QUEUED) s.item(R.drawable.ic_arrow_up_to_line, "Download this next", null, () -> mgr.moveToTop(j));
+        if (!j.isActive() && j.status != Job.St.QUEUED && j.status != Job.St.PAUSED)
+            s.item(R.drawable.ic_rotate_cw, j.isDone() ? "Download again" : "Try again", null, () -> mgr.retry(j));
+        if (!j.isActive() && !j.isDone()) s.item(R.drawable.ic_sliders_horizontal, "Use my current options", mgr.opts.summary(), () -> {
+            j.opts = mgr.opts.copy();
+            mgr.save();
+            onChanged();
         });
-        pm.show();
+        s.item(R.drawable.ic_copy, "Copy link", null, () -> Sheet.copy(this, j.url));
+        s.item(R.drawable.ic_file_text, "Show log", null, () -> Sheet.log(this, "Log", j.logText() + (j.error.isEmpty() ? "" : "\n" + j.error)));
+        if (j.isActive() || j.status == Job.St.QUEUED || j.status == Job.St.PAUSED) s.item(R.drawable.ic_circle_x, "Cancel download", null, () -> mgr.cancel(j));
+        s.item(R.drawable.ic_trash_2, "Remove from the list", files ? "The saved file stays on your phone" : null, Ui.RED, false,
+                () -> removeWithUndo(Collections.singletonList(j)));
+        s.show();
     }
 
-    // ───────────────────────────────────────────── list adapter
+    // ───────────────────────────────────────────── list
     private final class JobAdapter extends BaseAdapter {
         private List<Job> items = Collections.emptyList();
 
@@ -740,238 +790,216 @@ public final class MainActivity extends Activity implements DownloadManager.List
 
         @Override
         public View getView(int pos, View v, ViewGroup parent) {
-            Holder h;
+            Row h;
             if (v == null) {
-                h = new Holder();
+                h = new Row();
                 v = h.build();
             } else {
-                h = (Holder) v.getTag();
+                h = (Row) v.getTag();
             }
             h.bind(items.get(pos));
             return v;
         }
     }
 
-    private final class Holder {
-        TextView title, status, preset, details;
-        ProgressBar bar;
-        Button primary, secondary, more;
+    private final class Row {
+        ThumbView thumb;
+        TextView title, status;
+        ImageView mark, act;
+        Btn fix;
         Job job;
 
         View build() {
-            LinearLayout outer = Ui.column(MainActivity.this);
-            outer.setPadding(0, 0, 0, dp(10));
-            LinearLayout c = Ui.card(MainActivity.this);
+            LinearLayout r = Ui.row(MainActivity.this);
+            r.setPadding(dp(20), dp(9), dp(8), dp(9));
+            r.setBackground(Ui.ripple(MainActivity.this, 0, 0));
+            thumb = new ThumbView(MainActivity.this);
+            r.addView(thumb, Ui.lp(dp(112), dp(64)));
+            LinearLayout col = Ui.column(MainActivity.this);
             title = Ui.text(MainActivity.this, "", 15, Ui.FG, true);
             title.setMaxLines(2);
             title.setEllipsize(TextUtils.TruncateAt.END);
-            c.addView(title);
-            LinearLayout r = Ui.row(MainActivity.this);
-            status = Ui.text(MainActivity.this, "", 13, Ui.MUTED, true);
-            preset = Ui.text(MainActivity.this, "", 12, Ui.DIM, false);
-            preset.setGravity(Gravity.END);
-            preset.setSingleLine(true);
-            preset.setEllipsize(TextUtils.TruncateAt.END);
-            r.addView(status, Ui.lp(0, Ui.WRAP, 1));
-            r.addView(preset, Ui.lp(0, Ui.WRAP, 1));
-            c.addView(r, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), MainActivity.this, 0, 6, 0, 0));
-            bar = Ui.progress(MainActivity.this);
-            c.addView(bar, Ui.margins(Ui.lp(Ui.MATCH, dp(8)), MainActivity.this, 0, 8, 0, 0));
-            details = Ui.text(MainActivity.this, "", 12.5f, Ui.MUTED, false);
-            c.addView(details, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), MainActivity.this, 0, 6, 0, 0));
-            LinearLayout acts = Ui.row(MainActivity.this);
-            primary = Ui.button(MainActivity.this, "", false);
-            secondary = Ui.button(MainActivity.this, "", false);
-            more = Ui.button(MainActivity.this, "⋯", false);
-            acts.addView(primary, Ui.margins(Ui.lp(0, Ui.WRAP, 1), MainActivity.this, 0, 0, 6, 0));
-            acts.addView(secondary, Ui.margins(Ui.lp(0, Ui.WRAP, 1), MainActivity.this, 0, 0, 6, 0));
-            acts.addView(more, Ui.lp(dp(52), Ui.WRAP));
-            c.addView(acts, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), MainActivity.this, 0, 10, 0, 0));
-            more.setOnClickListener(x -> more(x, job));
-            c.setOnClickListener(x -> more(more, job));
-            outer.addView(c);
-            outer.setTag(this);
-            return outer;
+            col.addView(title);
+            LinearLayout sr = Ui.row(MainActivity.this);
+            sr.setPadding(0, dp(5), 0, 0);
+            mark = Ui.icon(MainActivity.this, R.drawable.ic_check, Ui.GREEN, 15);
+            ((LinearLayout.LayoutParams) mark.getLayoutParams()).setMarginEnd(dp(5));
+            sr.addView(mark);
+            status = Ui.text(MainActivity.this, "", 13.5f, Ui.MUTED, false);
+            status.setMaxLines(2);
+            status.setEllipsize(TextUtils.TruncateAt.END);
+            sr.addView(status, Ui.lp(0, Ui.WRAP, 1));
+            col.addView(sr);
+            fix = new Btn(MainActivity.this, "", 0, Btn.TONAL).small();
+            col.addView(fix, Ui.margins(Ui.lp(Ui.WRAP, Ui.WRAP), MainActivity.this, 0, 8, 0, 0));
+            r.addView(col, Ui.margins(Ui.lp(0, Ui.WRAP, 1), MainActivity.this, 14, 0, 4, 0));
+            act = Ui.iconButton(MainActivity.this, R.drawable.ic_pause, "");
+            r.addView(act);
+            r.setOnClickListener(v -> more(job));
+            r.setOnLongClickListener(v -> {
+                more(job);
+                return true;
+            });
+            r.setTag(this);
+            return r;
         }
 
         void bind(Job j) {
+            boolean same = job == j;
             job = j;
             title.setText(j.title);
-            preset.setText(j.opts.summary());
-            String st;
-            int color;
-            boolean indeterminate = false;
-            switch (j.status) {
-                case STARTING: st = "…  " + (j.stage.isEmpty() ? "Starting" : j.stage); color = Ui.BLUE; indeterminate = true; break;
-                case DOWNLOADING: st = "↓  Downloading" + (j.plPos.isEmpty() ? "" : "  " + j.plPos); color = Ui.BLUE; break;
-                case PROCESSING: st = "⚙  " + (j.stage.isEmpty() ? "Processing" : j.stage); color = Ui.ACCENT_HI; indeterminate = true; break;
-                case SAVING: st = "⇣  Saving"; color = Ui.ACCENT_HI; indeterminate = true; break;
-                case DONE: st = "✓  Done"; color = Ui.GREEN; break;
-                case PARTIAL: st = "!  Done with some errors"; color = Ui.AMBER; break;
-                case ERROR: st = "✕  Failed"; color = Ui.RED; break;
-                case PAUSED: st = "⏸  Paused"; color = Ui.AMBER; break;
-                case CANCELLED: st = "⊘  Cancelled"; color = Ui.DIM; break;
-                default: st = "◷  Queued"; color = Ui.MUTED; break;
-            }
-            if (j.cancelReason != null && j.isActive()) {
-                st = "…  Stopping";
-                color = Ui.AMBER;
-            }
-            status.setText(st);
-            status.setTextColor(color);
+            thumb.setArt(Thumbs.get(MainActivity.this, j, MainActivity.this::onChanged), j.opts.mode.equals("audio") ? R.drawable.ic_music : R.drawable.ic_film);
+            boolean busy = j.status == Job.St.STARTING || j.status == Job.St.PROCESSING || j.status == Job.St.SAVING;
+            float pct = j.isDone() || j.status == Job.St.PROCESSING || j.status == Job.St.SAVING ? 1 : j.progress / 100f;
+            thumb.setState(pct, busy, same);
 
-            bar.setIndeterminate(indeterminate);
-            bar.setProgress((int) (j.progress * 10));
-            bar.setProgressTintList(android.content.res.ColorStateList.valueOf(
-                    j.isDone() ? Ui.GREEN : j.status == Job.St.ERROR ? Ui.RED : j.status == Job.St.PAUSED ? Ui.AMBER : Ui.ACCENT));
-            bar.setVisibility(j.status == Job.St.QUEUED || j.status == Job.St.CANCELLED ? View.GONE : View.VISIBLE);
-
-            List<String> d = new ArrayList<>();
             Problem pr = j.status == Job.St.ERROR ? problemOf(j) : null;
+            int icon = 0, col = Ui.MUTED;
+            String st;
+            switch (j.status) {
+                case STARTING: st = j.stage.isEmpty() ? "Starting" : j.stage.replace("…", ""); break;
+                case DOWNLOADING: {
+                    List<String> d = new ArrayList<>();
+                    if (!j.plPos.isEmpty()) d.add("Item " + j.plPos.replace("/", " of "));
+                    d.add(Math.round(j.progress) + "%");
+                    if (!j.speedTxt.isEmpty()) d.add(j.speedTxt);
+                    if (!j.eta.isEmpty()) d.add(j.eta + " left");
+                    st = TextUtils.join(", ", d);
+                    col = Ui.FG;
+                    break;
+                }
+                case PROCESSING: st = j.stage.isEmpty() ? "Finishing" : j.stage; break;
+                case SAVING: st = "Saving"; break;
+                case DONE:
+                    icon = R.drawable.ic_check;
+                    st = j.size.isEmpty() && !j.stage.isEmpty() ? j.stage : j.opts.summary() + (j.size.isEmpty() ? "" : ", " + j.size);
+                    break;
+                case PARTIAL: icon = R.drawable.ic_triangle_alert; col = Ui.ACCENT; st = "Saved, but some items failed"; break;
+                case ERROR: icon = R.drawable.ic_triangle_alert; col = Ui.RED; st = pr.title; break;
+                case PAUSED: icon = R.drawable.ic_pause; st = j.progress > 0 ? "Paused at " + Math.round(j.progress) + "%" : "Paused"; break;
+                case CANCELLED: icon = R.drawable.ic_x; st = "Cancelled"; break;
+                default: icon = R.drawable.ic_clock; st = "Waiting"; break;
+            }
+            if (j.cancelReason != null && j.isActive()) st = "Stopping";
+            status.setText(st);
+            status.setTextColor(col);
+            mark.setVisibility(icon == 0 ? View.GONE : View.VISIBLE);
+            if (icon != 0) Ui.setIcon(mark, icon, j.status == Job.St.DONE ? Ui.GREEN : col);
+
+            Site s = Site.of(j.url);
+            fix.setVisibility(pr == null ? View.GONE : View.VISIBLE);
             if (pr != null) {
-                d.add(pr.title);
-            } else {
-                if (j.status == Job.St.DOWNLOADING || j.status == Job.St.PAUSED)
-                    d.add(String.format(Locale.US, "%.1f%%", j.progress));
-                if (!j.size.isEmpty()) d.add(j.size);
-                if (!j.speedTxt.isEmpty()) d.add(j.speedTxt);
-                if (!j.eta.isEmpty()) d.add("ETA " + j.eta);
-                if (j.isDone()) {
-                    synchronized (j.outputs) {
-                        if (!j.outputs.isEmpty())
-                            d.add(j.outputs.size() == 1 ? j.outputs.get(0)[0] : j.outputs.size() + " files");
-                    }
-                    if (!j.stage.isEmpty()) d.add(j.stage);
+                if (pr.kind == Problem.Kind.LOGIN && s != null) {
+                    fix.setText("Sign in").setIcon(R.drawable.ic_log_in);
+                    fix.setOnClickListener(v -> login(s, false));
+                } else {
+                    fix.setText(pr.kind == Problem.Kind.PASSWORD ? "Enter password" : "How to fix").setIcon(0);
+                    fix.setOnClickListener(v -> showProblem(j));
                 }
             }
-            details.setText(d.isEmpty() ? j.url : TextUtils.join("  ·  ", d));
-            details.setTextColor(j.status == Job.St.ERROR ? Ui.RED : Ui.MUTED);
-            details.setMaxLines(j.status == Job.St.ERROR ? 3 : 2);
 
-            // contextual buttons
-            if (j.isActive()) {
-                setBtn(primary, "Pause", () -> mgr.pause(j));
-                setBtn(secondary, "Cancel", () -> mgr.cancel(j));
-            } else if (j.isDone()) {
-                setBtn(primary, "Open", () -> openOutput(j));
-                setBtn(secondary, "Share", () -> shareOutput(j));
-            } else if (j.status == Job.St.PAUSED) {
-                setBtn(primary, "Resume", () -> mgr.resume(j));
-                setBtn(secondary, "Cancel", () -> mgr.cancel(j));
-            } else if (pr != null) {
-                Site s = Site.of(j.url);
-                if (pr.kind == Problem.Kind.LOGIN && s != null) setBtn(primary, "Sign in", () -> login(s, false));
-                else setBtn(primary, "Retry", () -> mgr.retry(j));
-                setBtn(secondary, pr.kind == Problem.Kind.PASSWORD ? "Enter password" : "How to fix", () -> showProblem(j));
-            } else if (j.status == Job.St.CANCELLED) {
-                setBtn(primary, "Retry", () -> mgr.retry(j));
-                setBtn(secondary, "Remove", () -> mgr.remove(j));
-            } else {
-                setBtn(primary, "Start now", () -> {
-                    mgr.moveToTop(j);
-                    mgr.startAll();
-                });
-                setBtn(secondary, "Remove", () -> mgr.remove(j));
-            }
+            if (j.isActive()) act(R.drawable.ic_pause, "Pause", () -> mgr.pause(j));
+            else if (j.isDone()) act(R.drawable.ic_square_play, "Open", () -> openOutput(j));
+            else if (j.status == Job.St.PAUSED) act(R.drawable.ic_play, "Resume", () -> mgr.resume(j));
+            else if (j.status == Job.St.QUEUED) act(R.drawable.ic_download, "Start now", () -> {
+                mgr.moveToTop(j);
+                mgr.startAll();
+            });
+            else act(R.drawable.ic_rotate_cw, "Try again", () -> mgr.retry(j));
         }
 
-        private void setBtn(Button b, String text, Runnable r) {
-            b.setText(text);
-            b.setOnClickListener(x -> r.run());
+        private void act(int icon, String what, Runnable r) {
+            Ui.setIcon(act, icon, Ui.FG);
+            Ui.describe(act, what);
+            act.setOnClickListener(v -> {
+                Ui.tick(v);
+                r.run();
+            });
         }
     }
 
-    /** Builds the formats / playlist picker dialogs. */
+    // ───────────────────────────────────────────── format & playlist pickers
     static final class Inspect {
         static void show(MainActivity a, String url) {
             DownloadManager mgr = DownloadManager.get(a);
             if (!mgr.engineReady) {
-                Toast.makeText(a, "Engine is still starting, try again in a moment", Toast.LENGTH_SHORT).show();
+                a.say("Still getting ready. Try again in a moment.");
                 return;
             }
+            boolean[] gone = {false};
+            Sheet wait = new Sheet(a);
             LinearLayout box = Ui.row(a);
-            box.setPadding(Ui.dp(a, 22), Ui.dp(a, 18), Ui.dp(a, 22), Ui.dp(a, 18));
             ProgressBar pb = new ProgressBar(a);
-            box.addView(pb, Ui.lp(Ui.dp(a, 32), Ui.dp(a, 32)));
-            TextView t = Ui.text(a, "Fetching information…", 14, Ui.FG, false);
-            t.setPadding(Ui.dp(a, 16), 0, 0, 0);
-            box.addView(t);
-            AlertDialog wait = new AlertDialog.Builder(a).setTitle(url).setView(box).setNegativeButton("Cancel", null).show();
-            Opts o = mgr.opts.copy();
-            mgr.inspect(url, o, json -> {
-                if (!wait.isShowing()) return;
-                wait.dismiss();
-                if (json.has("entries")) playlist(a, url, json);
-                else formats(a, url, json);
+            pb.setIndeterminateTintList(ColorStateList.valueOf(Ui.ACCENT));
+            box.addView(pb, Ui.margins(Ui.lp(Ui.dp(a, 24), Ui.dp(a, 24)), a, 0, 8, 14, 16));
+            Site s = Site.of(url);
+            box.addView(Ui.text(a, "Reading the link" + (s == null ? "" : " from " + s.name), 16, Ui.FG, true));
+            wait.header(box);
+            wait.onCancel(() -> gone[0] = true);
+            wait.show();
+            mgr.inspect(url, mgr.opts.copy(), json -> {
+                if (!gone[0]) wait.close(() -> {
+                    if (json.has("entries")) playlist(a, url, json);
+                    else formats(a, url, json);
+                });
             }, err -> {
-                if (!wait.isShowing()) return;
-                wait.dismiss();
-                a.inspectFailed(url, err);
+                if (!gone[0]) wait.close(() -> a.inspectFailed(url, err));
             });
+        }
+
+        private static boolean has(JSONObject f, String k) {
+            String v = f.optString(k, "none");
+            return !v.equals("none") && !v.isEmpty();
         }
 
         private static void formats(MainActivity a, String url, JSONObject info) {
             JSONArray fa = info.optJSONArray("formats");
-            List<JSONObject> fs = new ArrayList<>();
+            List<JSONObject> av = new ArrayList<>(), v = new ArrayList<>(), au = new ArrayList<>();
             if (fa != null) for (int i = fa.length() - 1; i >= 0; i--) {
                 JSONObject f = fa.optJSONObject(i);
-                if (f != null && !"mhtml".equals(f.optString("ext"))) fs.add(f);
+                if (f == null || "mhtml".equals(f.optString("ext"))) continue;
+                boolean hv = has(f, "vcodec"), ha = has(f, "acodec");
+                (hv && !ha ? v : !hv && ha ? au : av).add(f);
             }
-            String title = info.optString("title", url);
-            String page = info.optString("webpage_url", url);
+            String title = info.optString("title", url), page = info.optString("webpage_url", url);
             Opts base = DownloadManager.get(a).opts.copy();
-            if (fs.isEmpty()) {
-                a.addFromInspect(Collections.singletonList(page), base, title);
-                return;
-            }
-            String[] labels = new String[fs.size()];
-            for (int i = 0; i < fs.size(); i++) {
-                JSONObject f = fs.get(i);
-                String vc = f.optString("vcodec", "none"), ac = f.optString("acodec", "none");
-                boolean hv = !vc.equals("none") && !vc.isEmpty(), ha = !ac.equals("none") && !ac.isEmpty();
-                String kind = hv && ha ? "▣" : hv ? "▢" : "♫";
-                String res = hv ? (f.has("height") && !f.isNull("height") ? f.optInt("height") + "p" : f.optString("resolution", "video")) : "audio";
-                double size = f.optDouble("filesize", Double.NaN);
+            Sheet s = new Sheet(a).title(title);
+            s.item(R.drawable.ic_download, "Best match for my options", base.summary(), Ui.ACCENT, false, () -> a.addFromInspect(Collections.singletonList(page), base, title));
+            group(a, s, "Video with sound", av, R.drawable.ic_film, page, title, base);
+            group(a, s, "Video, best sound added", v, R.drawable.ic_film, page, title, base);
+            group(a, s, "Sound only", au, R.drawable.ic_music, page, title, base);
+            s.show();
+        }
+
+        private static void group(MainActivity a, Sheet s, String name, List<JSONObject> fs, int icon, String page, String title, Opts base) {
+            if (fs.isEmpty()) return;
+            s.heading(name);
+            for (JSONObject f : fs) {
+                boolean hv = has(f, "vcodec"), ha = has(f, "acodec");
+                double tbr = f.optDouble("tbr", Double.NaN), size = f.optDouble("filesize", Double.NaN);
                 if (Double.isNaN(size)) size = f.optDouble("filesize_approx", Double.NaN);
-                double tbr = f.optDouble("tbr", Double.NaN);
-                StringBuilder sb = new StringBuilder();
-                sb.append(kind).append("  ").append(res);
-                if (f.has("fps") && !f.isNull("fps") && hv) sb.append(f.optInt("fps")).append("");
-                sb.append("  ·  ").append(f.optString("ext"));
-                if (hv) sb.append("  ·  ").append(vc.split("\\.")[0]);
-                if (ha) sb.append("  ·  ").append(ac.split("\\.")[0]);
-                if (!Double.isNaN(tbr)) sb.append("  ·  ").append(Math.round(tbr)).append("k");
-                if (!Double.isNaN(size)) sb.append("  ·  ").append(Fmt.size(size));
-                sb.append("   [").append(f.optString("format_id")).append("]");
-                labels[i] = sb.toString();
+                int h = f.optInt("height", 0), fps = f.optInt("fps", 0);
+                String main = hv || !ha ? (h > 0 ? h + "p" + (fps > 30 ? fps : "") : f.optString("format_note", f.optString("ext"))) : (Double.isNaN(tbr) ? f.optString("ext").toUpperCase(Locale.ROOT) : Math.round(tbr) + " kbps");
+                List<String> sub = new ArrayList<>();
+                sub.add(f.optString("ext").toUpperCase(Locale.ROOT));
+                if (hv) sub.add(f.optString("vcodec").split("\\.")[0]);
+                if (ha) sub.add(f.optString("acodec").split("\\.")[0]);
+                if (hv && !Double.isNaN(tbr)) sub.add(Math.round(tbr) + " kbps");
+                if (!Double.isNaN(size)) sub.add(Fmt.size(size));
+                String id = f.optString("format_id");
+                s.item(icon, main, TextUtils.join(", ", sub), () -> {
+                    Opts o = base.copy();
+                    o.playlist = false;
+                    if (!hv && ha) {
+                        o.mode = "audio";
+                        o.formatOverride = id;
+                    } else {
+                        if (!o.mode.equals("video") && !o.mode.equals("videoonly")) o.mode = "video";
+                        o.formatOverride = hv && !ha ? id + "+ba/" + id : id;
+                    }
+                    a.addFromInspect(Collections.singletonList(page), o, title);
+                });
             }
-            final int[] chosen = {-1};
-            new AlertDialog.Builder(a)
-                    .setTitle(title)
-                    .setSingleChoiceItems(labels, -1, (d, w) -> chosen[0] = w)
-                    .setPositiveButton("Download", (d, w) -> {
-                        if (chosen[0] < 0) {
-                            a.addFromInspect(Collections.singletonList(page), base, title);
-                            return;
-                        }
-                        JSONObject f = fs.get(chosen[0]);
-                        String id = f.optString("format_id");
-                        String vc = f.optString("vcodec", "none"), ac = f.optString("acodec", "none");
-                        boolean hv = !vc.equals("none") && !vc.isEmpty(), ha = !ac.equals("none") && !ac.isEmpty();
-                        Opts o = base.copy();
-                        o.playlist = false;
-                        if (!hv && ha) {
-                            o.mode = "audio";
-                            o.formatOverride = id;
-                        } else {
-                            if (!o.mode.equals("video") && !o.mode.equals("videoonly")) o.mode = "video";
-                            o.formatOverride = (hv && !ha) ? id + "+ba/" + id : id;
-                        }
-                        a.addFromInspect(Collections.singletonList(page), o, title);
-                    })
-                    .setNeutralButton("Best (my options)", (d, w) -> a.addFromInspect(Collections.singletonList(page), base, title))
-                    .setNegativeButton("Cancel", null)
-                    .show();
         }
 
         private static void playlist(MainActivity a, String url, JSONObject info) {
@@ -981,31 +1009,76 @@ public final class MainActivity extends Activity implements DownloadManager.List
                 JSONObject e = ea.optJSONObject(i);
                 if (e != null) es.add(e);
             }
-            String[] labels = new String[es.size()];
-            boolean[] checked = new boolean[es.size()];
-            for (int i = 0; i < es.size(); i++) {
-                JSONObject e = es.get(i);
-                double dur = e.optDouble("duration", Double.NaN);
-                labels[i] = (i + 1) + ".  " + e.optString("title", e.optString("url")) + (Double.isNaN(dur) ? "" : "   (" + Fmt.eta(dur) + ")");
-            }
             Opts base = DownloadManager.get(a).opts.copy();
-            String title = info.optString("title", "Playlist") + "  ·  " + es.size() + " items";
-            new AlertDialog.Builder(a)
-                    .setTitle(title)
-                    .setMultiChoiceItems(labels, checked, (d, w, c) -> checked[w] = c)
-                    .setPositiveButton("Add selected", (d, w) -> {
-                        List<String> urls = new ArrayList<>();
-                        for (int i = 0; i < es.size(); i++) if (checked[i]) urls.add(entryUrl(es.get(i)));
-                        if (urls.isEmpty()) Toast.makeText(a, "Nothing selected", Toast.LENGTH_SHORT).show();
-                        else a.addFromInspect(urls, base, null);
-                    })
-                    .setNeutralButton("Whole playlist", (d, w) -> {
-                        Opts o = base.copy();
-                        o.playlist = true;
-                        a.addFromInspect(Collections.singletonList(url), o, info.optString("title", null));
-                    })
-                    .setNegativeButton("Cancel", null)
-                    .show();
+            boolean[] on = new boolean[es.size()];
+            Sheet s = new Sheet(a).title(info.optString("title", "Playlist"));
+            Btn[] addBtn = new Btn[1];
+            BaseAdapter ad = new BaseAdapter() {
+                @Override
+                public int getCount() {
+                    return es.size();
+                }
+
+                @Override
+                public Object getItem(int i) {
+                    return es.get(i);
+                }
+
+                @Override
+                public long getItemId(int i) {
+                    return i;
+                }
+
+                @Override
+                public View getView(int i, View old, ViewGroup p) {
+                    LinearLayout r = (LinearLayout) old;
+                    if (r == null) {
+                        r = Ui.row(a);
+                        r.setPadding(Ui.dp(a, 20), Ui.dp(a, 10), Ui.dp(a, 20), Ui.dp(a, 10));
+                        r.setMinimumHeight(Ui.dp(a, 56));
+                        r.addView(Ui.icon(a, R.drawable.ic_square, Ui.DIM, 22), Ui.margins(Ui.lp(Ui.dp(a, 22), Ui.dp(a, 22)), a, 0, 0, 14, 0));
+                        TextView t = Ui.text(a, "", 15, Ui.FG, false);
+                        t.setMaxLines(2);
+                        t.setEllipsize(TextUtils.TruncateAt.END);
+                        r.addView(t, Ui.lp(0, Ui.WRAP, 1));
+                        r.addView(Ui.text(a, "", 13.5f, Ui.MUTED, false), Ui.margins(Ui.lp(Ui.WRAP, Ui.WRAP), a, 12, 0, 0, 0));
+                    }
+                    JSONObject e = es.get(i);
+                    Ui.setIcon((ImageView) r.getChildAt(0), on[i] ? R.drawable.ic_circle_check : R.drawable.ic_square, on[i] ? Ui.ACCENT : Ui.DIM);
+                    ((TextView) r.getChildAt(1)).setText(e.optString("title", e.optString("url")));
+                    double dur = e.optDouble("duration", Double.NaN);
+                    ((TextView) r.getChildAt(2)).setText(Double.isNaN(dur) ? "" : Fmt.eta(dur));
+                    return r;
+                }
+            };
+            ListView lv = new ListView(a);
+            lv.setDivider(null);
+            lv.setAdapter(ad);
+            Runnable sync = () -> {
+                int n = 0;
+                for (boolean b : on) if (b) n++;
+                addBtn[0].setText(n == 0 ? "Choose items above" : "Download " + n + (n == 1 ? " item" : " items"));
+                addBtn[0].setEnabled(n > 0);
+            };
+            lv.setOnItemClickListener((p, v, i, id) -> {
+                on[i] = !on[i];
+                Ui.tick(v);
+                ad.notifyDataSetChanged();
+                sync.run();
+            });
+            s.fill(lv);
+            addBtn[0] = s.button("", R.drawable.ic_download, Btn.PRIMARY, () -> {
+                List<String> urls = new ArrayList<>();
+                for (int i = 0; i < es.size(); i++) if (on[i]) urls.add(entryUrl(es.get(i)));
+                a.addFromInspect(urls, base, null);
+            });
+            s.button("Download all " + es.size(), 0, Btn.TONAL, () -> {
+                Opts o = base.copy();
+                o.playlist = true;
+                a.addFromInspect(Collections.singletonList(url), o, info.optString("title", null));
+            });
+            sync.run();
+            s.show();
         }
 
         private static String entryUrl(JSONObject e) {

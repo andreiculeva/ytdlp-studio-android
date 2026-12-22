@@ -344,7 +344,7 @@ final class DownloadManager {
 
     private void stop(Job j, Job.St reason) {
         j.cancelReason = reason;
-        j.stage = "Stopping…";
+        j.stage = "Stopping";
         pool.execute(() -> YoutubeDL.getInstance().destroyProcessById(j.id));
         changed();
     }
@@ -369,7 +369,7 @@ final class DownloadManager {
                     }
                     j.resetForRun();
                     j.status = Job.St.STARTING;
-                    j.stage = "Starting…";
+                    j.stage = "Starting";
                     toStart.add(j);
                     running++;
                 }
@@ -453,7 +453,7 @@ final class DownloadManager {
         j.cmd = ArgsBuilder.join(shown);
         j.log("");
         j.log("$ " + j.cmd);
-        j.stage = "Fetching info…";
+        j.stage = "Reading the link";
         changed();
 
         boolean ok = false;
@@ -536,7 +536,7 @@ final class DownloadManager {
             j.status = Job.St.ERROR;
         } else if (keep.isEmpty()) {
             j.status = Job.St.DONE;
-            j.stage = "Nothing new (already downloaded / skipped)";
+            j.stage = "Already downloaded earlier";
         } else if (saveErr != null && j.outputs.isEmpty()) {
             j.status = Job.St.ERROR;
             j.error = "Saving failed: " + saveErr;
@@ -607,7 +607,7 @@ final class DownloadManager {
 
     private void onLine(Job j, String line) {
         if (line.startsWith("[[P]]")) {
-            String[] p = (line.substring(5) + "|||||||").split("\\|", 8);
+            String[] p = (line.substring(5) + "||||||||").split("\\|", 9);
             Double dl = Fmt.num(p[0]), tot = Fmt.num(p[1]), est = Fmt.num(p[2]);
             Double total = tot != null && tot > 0 ? tot : est;
             Double fi = Fmt.num(p[5]), fc = Fmt.num(p[6]);
@@ -618,7 +618,8 @@ final class DownloadManager {
             j.speed = sp == null ? 0 : sp;
             j.speedTxt = sp == null ? "" : Fmt.size(sp) + "/s";
             j.eta = Fmt.eta(Fmt.num(p[4]));
-            String title = p[7].replace("|", "").trim();
+            if (j.thumbUrl.isEmpty() && p[7].startsWith("http")) j.thumbUrl = p[7].replaceFirst("^http:", "https:");
+            String title = p[8].replace("|", "").trim();
             if (!j.realTitle && !title.isEmpty() && !title.equals("NA")) {
                 j.title = title;
                 j.realTitle = true;
@@ -658,7 +659,7 @@ final class DownloadManager {
                     j.progress = 100;
                 }
             } else if (j.status == Job.St.STARTING) {
-                j.stage = "Fetching info…";
+                j.stage = "Reading the link";
             }
         }
         if (line.startsWith("ERROR:")) j.error = line.substring(6).trim();

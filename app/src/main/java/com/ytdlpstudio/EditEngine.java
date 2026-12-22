@@ -77,7 +77,7 @@ final class EditEngine {
             if (hasVideo) p.add(vcodec.toUpperCase(Locale.ROOT) + " " + (height == null ? "?" : height) + "p");
             if (hasAudio) p.add(acodec.toUpperCase(Locale.ROOT));
             if (coverIndex != null) p.add("cover");
-            return p.isEmpty() ? "?" : join(p, " · ");
+            return p.isEmpty() ? "?" : join(p, ", ");
         }
     }
 

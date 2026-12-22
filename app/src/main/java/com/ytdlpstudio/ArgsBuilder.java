@@ -12,7 +12,7 @@ import java.util.regex.Pattern;
 final class ArgsBuilder {
     static final String PROGRESS_TEMPLATE =
             "download:[[P]]%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|"
-                    + "%(progress.speed)s|%(progress.eta)s|%(progress.fragment_index)s|%(progress.fragment_count)s|%(info.title)s";
+                    + "%(progress.speed)s|%(progress.eta)s|%(progress.fragment_index)s|%(progress.fragment_count)s|%(info.thumbnail)s|%(info.title)s";
 
     private ArgsBuilder() {
     }

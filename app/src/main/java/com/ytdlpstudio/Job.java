@@ -31,6 +31,8 @@ final class Job {
     volatile String error = "";
     volatile long started, finished;
     volatile String cmd = "";
+    /** Address of the site's artwork, once known. */
+    volatile String thumbUrl = "";
     /** Typed by the user for a locked video. Kept in memory only, never saved or logged. */
     volatile String videoPassword = "";
     /** The sign-in dialog already popped up by itself for this failure. */
@@ -98,6 +100,7 @@ final class Job {
         o.put("progress", (double) progress);
         o.put("size", size);
         o.put("error", error);
+        o.put("thumb", thumbUrl);
         o.put("opts", opts.toJson());
         JSONArray outs = new JSONArray();
         synchronized (outputs) {
@@ -122,6 +125,7 @@ final class Job {
         j.progress = (float) o.optDouble("progress", 0);
         j.size = o.optString("size", "");
         j.error = o.optString("error", "");
+        j.thumbUrl = o.optString("thumb", "");
         j.prompted = true;               // don't greet people with old errors when the app starts
         JSONArray outs = o.optJSONArray("outputs");
         if (outs != null) {

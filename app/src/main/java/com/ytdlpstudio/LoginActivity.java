@@ -2,7 +2,6 @@ package com.ytdlpstudio;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
@@ -18,11 +17,10 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
-import android.widget.Toast;
 
 /**
  * Opens a website's own sign-in page. Once the person is signed in, the session cookies are saved for yt-dlp.
@@ -36,7 +34,8 @@ public final class LoginActivity extends Activity {
     private WebView web;
     private TextView hostLbl, hint;
     private ProgressBar bar;
-    private Button done, desktop;
+    private ImageView lock, desktop;
+    private Btn done;
     private String mobileUa;
     private boolean desktopMode, googleWarned, importOnly, pageFailed;
 
@@ -66,10 +65,11 @@ public final class LoginActivity extends Activity {
         } catch (Exception e) {
             // Android System WebView is missing, disabled or mid-update
             setContentView(new View(this));
-            new AlertDialog.Builder(this).setTitle("Can't open the sign-in page")
-                    .setMessage("Android System WebView isn't available on this phone. Update it in the Play Store, or use a cookies.txt file instead.")
-                    .setPositiveButton("Use cookies.txt", (d, w) -> explainImport())
-                    .setNegativeButton("Close", (d, w) -> finish()).setOnCancelListener(d -> finish()).show();
+            Sheet s = new Sheet(this).title("Can't open the sign-in page")
+                    .message("Android System WebView isn't available on this phone. Update it in the Play Store, or use a cookies.txt file instead.");
+            s.button("Use a cookies.txt file", 0, Btn.PRIMARY, this::explainImport);
+            s.button("Close", 0, Btn.TONAL, this::finish);
+            s.onCancel(this::finish).show();
             return;
         }
         web.loadUrl(site.loginUrl);
@@ -85,31 +85,39 @@ public final class LoginActivity extends Activity {
         root.setBackgroundColor(Ui.BG);
 
         LinearLayout top = Ui.row(this);
-        top.setBackgroundColor(Ui.PANEL);
-        top.setPadding(dp(8), dp(10), dp(10), dp(10));
-        Button back = Ui.button(this, "‹  Back", false);
+        top.setPadding(dp(6), dp(6), dp(8), dp(6));
+        ImageView back = Ui.iconButton(this, R.drawable.ic_x, "Close");
         back.setOnClickListener(v -> finish());
         top.addView(back);
         LinearLayout tt = Ui.column(this);
-        tt.setPadding(dp(12), 0, dp(8), 0);
         TextView title = Ui.text(this, "Sign in to " + site.name, 17, Ui.FG, true);
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.END);
         tt.addView(title);
-        hostLbl = Ui.text(this, "", 12, Ui.MUTED, false);
+        LinearLayout hr = Ui.row(this);
+        hr.setPadding(0, dp(3), 0, 0);
+        lock = Ui.icon(this, R.drawable.ic_lock, Ui.GREEN, 13);
+        hr.addView(lock);
+        hostLbl = Ui.text(this, "", 13, Ui.MUTED, false);
         hostLbl.setSingleLine(true);
         hostLbl.setEllipsize(TextUtils.TruncateAt.START);
-        tt.addView(hostLbl);
-        top.addView(tt, Ui.lp(0, Ui.WRAP, 1));
-        desktop = Ui.chip(this, "Desktop", false);
-        desktop.setContentDescription("Show the desktop version of this page");
+        hostLbl.setPadding(dp(5), 0, 0, 0);
+        hr.addView(hostLbl);
+        tt.addView(hr);
+        top.addView(tt, Ui.margins(Ui.lp(0, Ui.WRAP, 1), this, 4, 0, 4, 0));
+        desktop = Ui.iconButton(this, R.drawable.ic_monitor, "Show the desktop version");
         desktop.setOnClickListener(v -> toggleDesktop());
         top.addView(desktop);
+        ImageView again = Ui.iconButton(this, R.drawable.ic_rotate_cw, "Reload");
+        again.setOnClickListener(v -> web.reload());
+        top.addView(again);
         root.addView(top);
 
-        bar = Ui.progress(this);
+        bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
+        bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Ui.LINE));
         bar.setMax(100);
-        root.addView(bar, Ui.lp(Ui.MATCH, dp(3)));
+        root.addView(bar, Ui.lp(Ui.MATCH, dp(2)));
 
         web = new WebView(this);
         WebSettings ws = web.getSettings();
@@ -171,21 +179,22 @@ public final class LoginActivity extends Activity {
         root.addView(web, Ui.lp(Ui.MATCH, 0, 1));
 
         LinearLayout bottom = Ui.column(this);
-        bottom.setBackgroundColor(Ui.PANEL);
-        bottom.setPadding(dp(14), dp(10), dp(14), dp(12));
-        hint = Ui.text(this, "", 12.5f, Ui.MUTED, false);
+        bottom.setBackgroundColor(Ui.SURFACE);
+        bottom.setPadding(dp(16), dp(14), dp(16), dp(14));
+        hint = Ui.text(this, "", 13.5f, Ui.MUTED, false);
         bottom.addView(hint);
         LinearLayout acts = Ui.row(this);
-        Button file = Ui.button(this, "Use cookies.txt", false);
+        Btn file = new Btn(this, "Use a file", 0, Btn.TONAL);
+        Ui.describe(file, "Use a cookies.txt file instead");
         file.setOnClickListener(v -> explainImport());
-        done = Ui.button(this, "I'm signed in", true);
+        done = new Btn(this, "I'm signed in", 0, Btn.PRIMARY);
         done.setOnClickListener(v -> {
             if (pageFailed) web.reload();
             else save(false);
         });
-        acts.addView(file, Ui.margins(Ui.lp(0, Ui.WRAP, 1), this, 0, 0, 8, 0));
-        acts.addView(done, Ui.lp(0, Ui.WRAP, 1));
-        bottom.addView(acts, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 8, 0, 0));
+        acts.addView(file, Ui.margins(Ui.lp(Ui.WRAP, dp(48)), this, 0, 0, 10, 0));
+        acts.addView(done, Ui.lp(0, dp(48), 1));
+        bottom.addView(acts, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 12, 0, 0));
         root.addView(bottom);
         refresh();
         return root;
@@ -193,20 +202,21 @@ public final class LoginActivity extends Activity {
 
     private void showHost(String url) {
         boolean safe = url != null && url.startsWith("https://");
-        hostLbl.setText((safe ? "🔒 " : "Not secure · ") + Site.host(url));
-        hostLbl.setTextColor(safe ? Ui.GREEN : Ui.RED);
+        hostLbl.setText((safe ? "" : "Not secure: ") + Site.host(url));
+        hostLbl.setTextColor(safe ? Ui.MUTED : Ui.RED);
+        Ui.setIcon(lock, safe ? R.drawable.ic_lock : R.drawable.ic_lock_open, safe ? Ui.GREEN : Ui.RED);
     }
 
     private void refresh() {
         if (pageFailed) {
             hint.setText(site.name + "'s sign-in page didn't load. Check your connection, or switch between Wi-Fi and mobile data, then reload.");
-            hint.setTextColor(Ui.AMBER);
+            hint.setTextColor(Ui.ACCENT);
             done.setText("Reload");
             return;
         }
         Boolean in = Accounts.webViewSignedIn(site);
         if (Boolean.TRUE.equals(in)) {
-            hint.setText("✓ You're signed in. Tap Save login to use it for downloads.");
+            hint.setText("You're signed in. Tap Save login to use it for downloads.");
             hint.setTextColor(Ui.GREEN);
             done.setText("Save login");
         } else {
@@ -224,35 +234,37 @@ public final class LoginActivity extends Activity {
         if (i >= 0) ver = mobileUa.substring(i + 7).split(" ")[0];
         web.getSettings().setUserAgentString(desktopMode
                 ? "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + ver + " Safari/537.36" : null);
-        Ui.styleChip(this, desktop, desktopMode);
+        Ui.setIcon(desktop, R.drawable.ic_monitor, desktopMode ? Ui.ACCENT : Ui.FG);
         web.reload();
     }
 
     private void googleRefused() {
-        new AlertDialog.Builder(this).setTitle("Google won't allow this sign-in")
-                .setMessage("Google often refuses sign-ins from inside other apps. The other way is to export a cookies.txt file "
-                        + "from a browser where you're already signed in, and open it here.")
-                .setPositiveButton("Use cookies.txt", (d, w) -> explainImport())
-                .setNegativeButton("Keep trying", null).show();
+        Sheet s = new Sheet(this).title("Google won't allow this sign-in")
+                .message("Google often refuses sign-ins from inside other apps. The other way is to export a cookies.txt file "
+                        + "from a browser where you're already signed in, and open it here.");
+        s.button("Use a cookies.txt file", 0, Btn.PRIMARY, this::explainImport);
+        s.button("Keep trying", 0, Btn.TONAL, null);
+        s.show();
     }
 
     private void save(boolean force) {
         if (!force && Boolean.FALSE.equals(Accounts.webViewSignedIn(site))) {
-            new AlertDialog.Builder(this).setTitle("Not signed in yet?")
-                    .setMessage("The page doesn't look signed in to " + site.name + ". Finish signing in first, including any code it asks for.")
-                    .setPositiveButton("Continue signing in", null)
-                    .setNegativeButton("Save anyway", (d, w) -> save(true)).show();
+            Sheet s = new Sheet(this).title("Not signed in yet?")
+                    .message("The page doesn't look signed in to " + site.name + ". Finish signing in first, including any code it asks for.");
+            s.button("Continue signing in", 0, Btn.PRIMARY, null);
+            s.button("Save anyway", 0, Btn.TONAL, () -> save(true));
+            s.show();
             return;
         }
         try {
             int n = Accounts.saveFromWebView(this, site, web.getUrl());
             if (n == 0) {
-                Toast.makeText(this, "Nothing to save yet. Sign in first.", Toast.LENGTH_LONG).show();
+                Snack.show(this, "Nothing to save yet. Sign in first.");
                 return;
             }
             succeed();
         } catch (Exception e) {
-            Toast.makeText(this, "Couldn't save the login: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            Snack.show(this, "Couldn't save the login: " + e.getMessage());
         }
     }
 
@@ -263,21 +275,21 @@ public final class LoginActivity extends Activity {
 
     // ───────────────────────────────────────────── cookies.txt
     private void explainImport() {
-        new AlertDialog.Builder(this).setTitle("Use a cookies.txt file")
-                .setMessage("1.  On a computer, open " + site.name + " in a browser where you're signed in.\n\n"
-                        + "2.  Export its cookies with an extension that saves the \"Netscape\" cookies.txt format.\n\n"
-                        + "3.  Send the file to this phone and pick it here.\n\n"
-                        + "Anyone with that file can use your account, so delete it afterwards. Only the " + site.name + " part is kept in the app.")
-                .setPositiveButton("Pick file", (d, w) -> {
-                    try {
-                        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), REQ_FILE);
-                    } catch (ActivityNotFoundException e) {
-                        Toast.makeText(this, "No file picker on this phone", Toast.LENGTH_LONG).show();
-                        closeIfImport();
-                    }
-                })
-                .setNegativeButton("Cancel", (d, w) -> closeIfImport())
-                .setOnCancelListener(d -> closeIfImport()).show();
+        Sheet s = new Sheet(this).title("Use a cookies.txt file")
+                .message("1. On a computer, open " + site.name + " in a browser where you're signed in.\n\n"
+                        + "2. Export its cookies with an extension that saves the Netscape cookies.txt format.\n\n"
+                        + "3. Send the file to this phone and choose it here.\n\n"
+                        + "Anyone with that file can use your account, so delete it afterwards. Only the " + site.name + " part is kept in the app.");
+        s.button("Choose file", R.drawable.ic_file_text, Btn.PRIMARY, () -> {
+            try {
+                startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), REQ_FILE);
+            } catch (ActivityNotFoundException e) {
+                Snack.show(this, "This phone has no file picker");
+                closeIfImport();
+            }
+        });
+        s.button("Cancel", 0, Btn.TONAL, null);
+        s.onCancel(this::closeIfImport).show();
     }
 
     private void closeIfImport() {
@@ -303,9 +315,10 @@ public final class LoginActivity extends Activity {
         } catch (Exception e) {
             err = "Couldn't read that file: " + e.getMessage();
         }
-        new AlertDialog.Builder(this).setTitle("Couldn't use that file").setMessage(err)
-                .setPositiveButton("Pick another", (d, w) -> explainImport())
-                .setNegativeButton("Close", (d, w) -> closeIfImport()).setOnCancelListener(d -> closeIfImport()).show();
+        Sheet s = new Sheet(this).title("Couldn't use that file").message(err);
+        s.button("Choose another", 0, Btn.PRIMARY, this::explainImport);
+        s.button("Close", 0, Btn.TONAL, null);
+        s.onCancel(this::closeIfImport).show();
     }
 
     @Override

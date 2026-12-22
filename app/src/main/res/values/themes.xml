@@ -1,23 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Studio" parent="android:Theme.Material.NoActionBar">
-        <item name="android:colorPrimary">#141823</item>
-        <item name="android:colorPrimaryDark">#141823</item>
-        <item name="android:colorAccent">#7C5CFF</item>
-        <item name="android:colorControlActivated">#7C5CFF</item>
-        <item name="android:colorBackground">#0E1016</item>
+        <item name="android:colorPrimary">@color/bg</item>
+        <item name="android:colorPrimaryDark">@color/bg</item>
+        <item name="android:colorAccent">@color/leader</item>
+        <item name="android:colorBackground">@color/bg</item>
         <item name="android:windowBackground">@color/bg</item>
-        <item name="android:statusBarColor">#141823</item>
-        <item name="android:navigationBarColor">#0E1016</item>
-        <item name="android:textColorPrimary">#E8EBF3</item>
-        <item name="android:textColorSecondary">#8D96AB</item>
-        <item name="android:alertDialogTheme">@style/Studio.Dialog</item>
+        <item name="android:statusBarColor">@color/bg</item>
+        <item name="android:navigationBarColor">@color/bg</item>
+        <item name="android:textColorPrimary">#F3F1EC</item>
+        <item name="android:textColorSecondary">#A9AFB8</item>
+        <item name="android:windowAnimationStyle">@style/Studio.Slide</item>
     </style>
 
-    <style name="Studio.Dialog" parent="android:Theme.Material.Dialog.Alert">
-        <item name="android:colorAccent">#9A80FF</item>
-        <item name="android:colorBackground">#1A1F2C</item>
-        <item name="android:textColorPrimary">#E8EBF3</item>
-        <item name="android:textColorSecondary">#8D96AB</item>
+    <!-- Screens slide in from the side, and back out the same way -->
+    <style name="Studio.Slide" parent="android:Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/enter</item>
+        <item name="android:activityOpenExitAnimation">@anim/stay_back</item>
+        <item name="android:activityCloseEnterAnimation">@anim/come_back</item>
+        <item name="android:activityCloseExitAnimation">@anim/leave</item>
+    </style>
+
+    <!-- Bottom sheets animate themselves -->
+    <style name="Studio.Sheet" parent="Studio">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">#23272D</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
     </style>
 </resources>
