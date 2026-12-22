@@ -57,7 +57,8 @@ public final class StudioActivity extends Activity implements TrackView.Host, St
     private static final int CLIPS = 0, LAYER = 1, REPLACE = 2, COLLAGE = 4;
 
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final ExecutorService disk = Executors.newSingleThreadExecutor();
+    /** Shared and never stopped, because the last save and cover may still be running when the editor closes. */
+    private static final ExecutorService disk = Executors.newSingleThreadExecutor();
     private Project p;
     private Player player;
     private Strips strips;
@@ -176,7 +177,6 @@ public final class StudioActivity extends Activity implements TrackView.Host, St
             String gone = p.id;
             disk.execute(() -> Projects.delete(getApplicationContext(), gone));
         }
-        disk.shutdown();
         super.onDestroy();
     }
 
@@ -483,7 +483,7 @@ public final class StudioActivity extends Activity implements TrackView.Host, St
         Configuration c = getResources().getConfiguration();
         body.removeAllViews();
         side.removeAllViews();
-        for (View v : new View[]{stageBox, transport, area, inspector}) if (v.getParent() != null) ((ViewGroup) v.getParent()).removeView(v);
+        for (View v : new View[]{side, stageBox, transport, area, inspector}) if (v.getParent() != null) ((ViewGroup) v.getParent()).removeView(v);
         boolean l = large(), w = wide(), ph = photo();
         transport.setVisibility(ph ? View.GONE : View.VISIBLE);
         inspector.setVisibility(l && !full ? View.VISIBLE : View.GONE);
@@ -658,10 +658,7 @@ public final class StudioActivity extends Activity implements TrackView.Host, St
 
     @Override
     public void onLive(long show) {
-        long t0 = System.nanoTime();
         player.set(p);
-        long ms = (System.nanoTime() - t0) / 1_000_000;
-        if (ms > 30) android.util.Log.w("Studio", "slow update " + ms);
         if (show >= 0) {
             player.seek(show);
             clock(show);
@@ -745,7 +742,7 @@ public final class StudioActivity extends Activity implements TrackView.Host, St
         main.removeCallbacks(save);
         if (p.clips.isEmpty() && p.layers.isEmpty() && p.sounds.isEmpty() && undo.isEmpty()) return;
         Project copy = p.copy();
-        if (!disk.isShutdown()) disk.execute(() -> {
+        disk.execute(() -> {
             try {
                 Projects.save(getApplicationContext(), copy);
             } catch (java.io.IOException e) {
