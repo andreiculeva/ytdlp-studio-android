@@ -39,14 +39,16 @@ import java.util.List;
 import java.util.Locale;
 
 public final class MainActivity extends Activity implements DownloadManager.Listener {
-    private static final int REQ_TREE = 11;
+    private static final int REQ_TREE = 11, REQ_LOGIN = 12;
 
     private DownloadManager mgr;
     private EditText urlBox;
     private TextView subtitle, destLabel, countLabel, parallelLabel, summaryLabel, emptyView;
     private Button chipVideo, chipAudio, chipVideoOnly;
     private Spinner quick;
-    private boolean quickBinding;
+    private boolean quickBinding, resumed;
+    private AlertDialog problemDlg;
+    private String inspectAfterLogin;
     private final JobAdapter adapter = new JobAdapter();
 
     static final String[] QUALITY_LABELS = {"Best", "2160p (4K)", "1440p", "1080p", "720p", "480p", "360p", "240p", "144p"};
@@ -72,6 +74,7 @@ public final class MainActivity extends Activity implements DownloadManager.List
     @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
         mgr.addListener(this);
         syncControls();
         onChanged();
@@ -79,6 +82,7 @@ public final class MainActivity extends Activity implements DownloadManager.List
 
     @Override
     protected void onPause() {
+        resumed = false;
         mgr.removeListener(this);
         mgr.saveNow();
         super.onPause();
@@ -317,6 +321,128 @@ public final class MainActivity extends Activity implements DownloadManager.List
             subtitle.setText("Preparing engine (first launch takes a moment)…");
             subtitle.setTextColor(Ui.MUTED);
         }
+        promptLogin(list);
+    }
+
+    // ───────────────────────────────────────────── problems & sign-in
+    private Problem problemOf(Job j) {
+        return Problem.of(j.error, j.url, Accounts.signedIn(this, j.url));
+    }
+
+    /** Pops up once per site as soon as a download fails because it needs a login or password. */
+    private void promptLogin(List<Job> list) {
+        if (!resumed || isFinishing() || (problemDlg != null && problemDlg.isShowing())) return;
+        for (Job j : list) {
+            if (j.status != Job.St.ERROR || j.prompted) continue;
+            j.prompted = true;
+            Problem p = problemOf(j);
+            if (p.kind != Problem.Kind.LOGIN && p.kind != Problem.Kind.PASSWORD) continue;
+            Site s = Site.of(j.url);
+            if (p.kind == Problem.Kind.LOGIN && s != null) for (Job k : list) {
+                Site ks = Site.of(k.url);
+                if (k.status == Job.St.ERROR && ks != null && ks.key.equals(s.key) && problemOf(k).kind == Problem.Kind.LOGIN) k.prompted = true;
+            }
+            showProblem(j);
+            return;
+        }
+    }
+
+    private void showProblem(Job j) {
+        j.prompted = true;
+        String log = j.logText();
+        String tail = log.length() > 3000 ? "…" + log.substring(log.length() - 3000) : log;
+        problemDlg = ProblemDialog.show(this, problemOf(j), j.url, j.realTitle ? j.title : j.url,
+                j.error + "\n\n" + tail, new Fixes(j.url) {
+                    @Override
+                    public void retry() {
+                        mgr.retry(j);
+                    }
+
+                    @Override
+                    public void retryWithPassword(String password) {
+                        j.videoPassword = password;
+                        mgr.retry(j);
+                    }
+
+                    @Override
+                    public void bestFormat() {
+                        j.opts.formatOverride = "";
+                        if (j.opts.mode.equals("custom")) j.opts.mode = "video";
+                        mgr.retry(j);
+                    }
+                });
+    }
+
+    private void login(Site s, boolean importFile) {
+        startActivityForResult(LoginActivity.intent(this, s, importFile), REQ_LOGIN);
+    }
+
+    /** Dialog buttons that work the same for a queued download and for the format picker. */
+    private abstract class Fixes implements ProblemDialog.Actions {
+        private final String url;
+
+        Fixes(String url) {
+            this.url = url;
+        }
+
+        @Override
+        public void signIn(Site s, boolean importFile) {
+            login(s, importFile);
+        }
+
+        @Override
+        public void updateAndRetry() {
+            toast("Updating yt-dlp…");
+            mgr.updateYtdlp(msg -> {
+                toast(msg);
+                if (!isFinishing()) retry();
+            });
+        }
+
+        @Override
+        public void openLink() {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+            } catch (Exception e) {
+                toast("No browser found");
+            }
+        }
+
+        @Override
+        public void options() {
+            startActivity(new Intent(MainActivity.this, SettingsActivity.class));
+        }
+
+        @Override
+        public void pickFolder() {
+            MainActivity.this.pickFolder();
+        }
+    }
+
+    void inspectFailed(String url, String err) {
+        problemDlg = ProblemDialog.show(this, Problem.of(err, url, Accounts.signedIn(this, url)), url, null, err, new Fixes(url) {
+            @Override
+            public void signIn(Site s, boolean importFile) {
+                inspectAfterLogin = url;
+                super.signIn(s, importFile);
+            }
+
+            @Override
+            public void retry() {
+                Inspect.show(MainActivity.this, url);
+            }
+
+            @Override
+            public void retryWithPassword(String password) {
+                List<String> one = Collections.singletonList(url);
+                if (mgr.add(one, mgr.opts, null, password) > 0) toast("Added to the queue");
+            }
+
+            @Override
+            public void bestFormat() {
+                add(Collections.singletonList(url), mgr.opts, null);
+            }
+        });
     }
 
     // ───────────────────────────────────────────── adding
@@ -416,6 +542,17 @@ public final class MainActivity extends Activity implements DownloadManager.List
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == REQ_LOGIN) {
+            String again = inspectAfterLogin;
+            inspectAfterLogin = null;
+            String key = res == RESULT_OK && data != null ? data.getStringExtra(LoginActivity.EXTRA_SITE) : null;
+            if (key == null) return;
+            Site s = Site.byKey(key);
+            int n = mgr.retryAfterLogin(s);
+            toast("Signed in to " + s.name + (n > 0 ? " · retrying " + n + (n == 1 ? " download" : " downloads") : ""));
+            if (again != null) Inspect.show(this, again);
+            return;
+        }
         if (req == REQ_TREE && res == RESULT_OK && data != null && data.getData() != null) {
             Uri uri = data.getData();
             try {
@@ -532,7 +669,7 @@ public final class MainActivity extends Activity implements DownloadManager.List
         if (j.isDone()) {
             m.add(0, 1, 0, "Open");
             m.add(0, 2, 0, "Share");
-            m.add(0, 12, 0, "Convert / edit / trim…");
+            m.add(0, 12, 0, "Crop / trim / convert…");
         }
         if (j.isActive()) {
             m.add(0, 3, 0, "Pause");
@@ -542,6 +679,9 @@ public final class MainActivity extends Activity implements DownloadManager.List
         if (!j.isActive()) m.add(0, 5, 0, "Retry / download again");
         if (j.status == Job.St.QUEUED || j.status == Job.St.PAUSED) m.add(0, 6, 0, "Cancel");
         if (!j.isActive()) m.add(0, 10, 0, "Apply current options");
+        if (j.status == Job.St.ERROR || (j.status == Job.St.PARTIAL && !j.error.isEmpty())) m.add(0, 13, 0, "What went wrong?");
+        Site site = Site.of(j.url);
+        if (site != null && !j.isActive() && !j.isDone()) m.add(0, 14, 0, "Sign in to " + site.name + "…");
         m.add(0, 7, 0, "Show log");
         m.add(0, 8, 0, "Copy link");
         m.add(0, 9, 0, "Move to top");
@@ -560,6 +700,8 @@ public final class MainActivity extends Activity implements DownloadManager.List
                 case 10: j.opts = mgr.opts.copy(); mgr.save(); onChanged(); toast("Options applied — press Retry/Resume"); break;
                 case 11: mgr.remove(j); break;
                 case 12: editOutputs(j); break;
+                case 13: showProblem(j); break;
+                case 14: login(site, false); break;
                 default: break;
             }
             return true;
@@ -685,8 +827,9 @@ public final class MainActivity extends Activity implements DownloadManager.List
             bar.setVisibility(j.status == Job.St.QUEUED || j.status == Job.St.CANCELLED ? View.GONE : View.VISIBLE);
 
             List<String> d = new ArrayList<>();
-            if (j.status == Job.St.ERROR) {
-                d.add(j.error.isEmpty() ? "Tap ⋯ → Show log for details" : j.error);
+            Problem pr = j.status == Job.St.ERROR ? problemOf(j) : null;
+            if (pr != null) {
+                d.add(pr.title);
             } else {
                 if (j.status == Job.St.DOWNLOADING || j.status == Job.St.PAUSED)
                     d.add(String.format(Locale.US, "%.1f%%", j.progress));
@@ -715,12 +858,14 @@ public final class MainActivity extends Activity implements DownloadManager.List
             } else if (j.status == Job.St.PAUSED) {
                 setBtn(primary, "Resume", () -> mgr.resume(j));
                 setBtn(secondary, "Cancel", () -> mgr.cancel(j));
-            } else if (j.status == Job.St.ERROR || j.status == Job.St.CANCELLED) {
+            } else if (pr != null) {
+                Site s = Site.of(j.url);
+                if (pr.kind == Problem.Kind.LOGIN && s != null) setBtn(primary, "Sign in", () -> login(s, false));
+                else setBtn(primary, "Retry", () -> mgr.retry(j));
+                setBtn(secondary, pr.kind == Problem.Kind.PASSWORD ? "Enter password" : "How to fix", () -> showProblem(j));
+            } else if (j.status == Job.St.CANCELLED) {
                 setBtn(primary, "Retry", () -> mgr.retry(j));
-                setBtn(secondary, j.status == Job.St.ERROR ? "Log" : "Remove", () -> {
-                    if (j.status == Job.St.ERROR) showLog(j);
-                    else mgr.remove(j);
-                });
+                setBtn(secondary, "Remove", () -> mgr.remove(j));
             } else {
                 setBtn(primary, "Start now", () -> {
                     mgr.moveToTop(j);
@@ -761,7 +906,7 @@ public final class MainActivity extends Activity implements DownloadManager.List
             }, err -> {
                 if (!wait.isShowing()) return;
                 wait.dismiss();
-                new AlertDialog.Builder(a).setTitle("Couldn't fetch info").setMessage(err).setPositiveButton("OK", null).show();
+                a.inspectFailed(url, err);
             });
         }
 

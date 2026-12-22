@@ -61,7 +61,9 @@ public final class EditorActivity extends Activity {
     private DownloadManager mgr;
     private LinearLayout fileList;
     private TextView emptyFiles, status, destValue, coverValue, timeLbl, resultLbl, placeholder;
-    private Button go, playBtn;
+    private Button go, playBtn, cropBtn;
+    private CropView cropMask;
+    private Spinner formatSpin;
     private VideoView video;
     private ImageView cover;
     private TimelineView timeline;
@@ -80,6 +82,7 @@ public final class EditorActivity extends Activity {
         String state = "Reading…", start = "", end = "", cutFrom = "", cutTo = "";
         double pct, pos;
         boolean done, failed, assetsStarted;
+        CropDialog.Crop crop;
         float[] peaks;
         final List<double[]> thumbT = new ArrayList<>();
         final List<Bitmap> thumbs = new ArrayList<>();
@@ -159,7 +162,7 @@ public final class EditorActivity extends Activity {
         LinearLayout tt = Ui.column(this);
         tt.setPadding(dp(14), 0, 0, 0);
         tt.addView(Ui.text(this, "✂  Convert & Edit", 19, Ui.FG, true));
-        tt.addView(Ui.text(this, "Preview · trim · cut · fade · speed · convert", 12, Ui.MUTED, false));
+        tt.addView(Ui.text(this, "Preview · crop · trim · cut · speed · convert", 12, Ui.MUTED, false));
         bar.addView(tt, Ui.lp(0, Ui.WRAP, 1));
         root.addView(bar);
 
@@ -177,6 +180,9 @@ public final class EditorActivity extends Activity {
         stage.setBackground(Ui.round(this, 0xFF05070B, 12));
         video = new VideoView(this);
         stage.addView(video, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH, Gravity.CENTER));
+        cropMask = new CropView(this, false);
+        cropMask.rect = null;
+        stage.addView(cropMask, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH, Gravity.CENTER));
         cover = new ImageView(this);
         cover.setScaleType(ImageView.ScaleType.FIT_CENTER);
         cover.setVisibility(View.GONE);
@@ -261,6 +267,10 @@ public final class EditorActivity extends Activity {
         mk.addView(clr, Ui.lp(0, Ui.WRAP, 1));
         k.addView(mk, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 8, 0, 0));
 
+        cropBtn = Ui.button(this, "", false);
+        cropBtn.setOnClickListener(v -> openCrop());
+        k.addView(cropBtn, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 8, 0, 0));
+
         LinearLayout tf = Ui.row(this);
         tf.addView(trimField("start", "Start"), Ui.margins(Ui.lp(0, Ui.WRAP, 1), this, 0, 0, 4, 0));
         tf.addView(trimField("end", "End"), Ui.margins(Ui.lp(0, Ui.WRAP, 1), this, 0, 0, 4, 0));
@@ -306,7 +316,7 @@ public final class EditorActivity extends Activity {
             fmtKeys[i] = EditEngine.FORMATS[i][0];
             fmtLabels[i] = EditEngine.FORMATS[i][1];
         }
-        spinner(k, "Convert to", fmtLabels, fmtKeys, () -> o.format, v -> o.format = v);
+        formatSpin = spinner(k, "Convert to", fmtLabels, fmtKeys, () -> o.format, v -> o.format = v);
         spinner(k, "Audio quality", BITRATES, null, () -> o.aBitrate, v -> o.aBitrate = v);
         spinner(k, "Sample rate", new String[]{"Original", "48000", "44100", "32000", "22050"}, null, () -> o.aRate, v -> o.aRate = v);
         spinner(k, "Channels", new String[]{"Original", "Stereo", "Mono"}, null, () -> o.aChannels, v -> o.aChannels = v);
@@ -326,7 +336,7 @@ public final class EditorActivity extends Activity {
 
         // ── video
         k = section(c, "Video");
-        spinner(k, "Resize to height", new String[]{"Original", "2160", "1440", "1080", "720", "480", "360", "240"}, null,
+        spinner(k, "Resize to height", new String[]{"Original", "2160", "1920", "1440", "1350", "1080", "720", "480", "360", "240"}, null,
                 () -> o.vHeight, v -> o.vHeight = v);
         spinner(k, "Frame rate", new String[]{"Original", "60", "50", "30", "25", "24", "15"}, null, () -> o.vFps, v -> o.vFps = v);
         String[] rot = EditEngine.ROTATE.keySet().toArray(new String[0]);
@@ -387,6 +397,7 @@ public final class EditorActivity extends Activity {
         bb.addView(go);
         root.addView(bb);
         updateStatus();
+        updateResult();
         return root;
     }
 
@@ -409,7 +420,7 @@ public final class EditorActivity extends Activity {
         k.addView(t);
     }
 
-    private void spinner(LinearLayout k, String label, String[] labels, String[] values, Supplier<String> get, Consumer<String> set) {
+    private Spinner spinner(LinearLayout k, String label, String[] labels, String[] values, Supplier<String> get, Consumer<String> set) {
         String[] vals = values == null ? labels : values;
         label(k, label);
         Spinner s = Ui.spinner(this, labels);
@@ -427,6 +438,7 @@ public final class EditorActivity extends Activity {
             }
         });
         k.addView(s, Ui.margins(Ui.lp(Ui.MATCH, dp(44)), this, 0, 0, 0, 4));
+        return s;
     }
 
     /** Label + live value + SeekBar; long-press the label to reset. */
@@ -561,7 +573,55 @@ public final class EditorActivity extends Activity {
         x.end = it.end;
         x.cutFrom = it.cutFrom;
         x.cutTo = it.cutTo;
+        if (it.crop != null) {
+            x.crop = it.crop.rect;
+            x.outW = it.crop.outW;
+            x.outH = it.crop.outH;
+        }
         return x;
+    }
+
+    // ───────────────────────────────────────────── crop
+    private void openCrop() {
+        Item it = current;
+        if (it == null || it.info == null) {
+            toast("Add a video first");
+            return;
+        }
+        if (!it.info.hasVideo) {
+            toast("This file has no picture to crop");
+            return;
+        }
+        pausePlayback();
+        CropDialog.show(this, it.local.getAbsolutePath(), it.info, it.pos, it.crop, c -> {
+            it.crop = c;
+            if (it.done) {                       // changed after converting: make it convertible again
+                it.done = false;
+                it.pct = 0;
+                it.state = "Ready";
+            }
+            if (c != null && EditEngine.AUDIO_KEYS.contains(EditEngine.resolveKey(o, it.name, it.info))) {
+                o.format = "mp4";
+                for (int i = 0; i < EditEngine.FORMATS.length; i++) if (EditEngine.FORMATS[i][0].equals("mp4")) formatSpin.setSelection(i);
+                toast("Output switched to MP4 video");
+            }
+            refreshRows();
+            updateStatus();
+            updateResult();
+        });
+    }
+
+    private void syncCrop() {
+        Item it = current;
+        boolean video = it != null && it.info != null && it.info.hasVideo;
+        cropBtn.setVisibility(it == null || it.info == null || video ? View.VISIBLE : View.GONE);
+        CropDialog.Crop c = video ? it.crop : null;
+        if (video) cropMask.setSize(it.info.dispW(), it.info.dispH());
+        cropMask.rect = c == null || CropMath.isFull(c.rect) ? null : c.rect;
+        cropMask.invalidate();
+        cropBtn.setText(c == null ? "⛶  Crop / change shape" : c.outW > 0 ? "⛶  Cropped to " + c.outW + " × " + c.outH
+                : "⛶  Cropped" + (c.ratio > 0 ? " to " + c.shape : ""));
+        cropBtn.setTextColor(c == null ? Ui.FG : Ui.ACCENT_HI);
     }
 
     private static Double safeTime(String s) {
@@ -804,6 +864,7 @@ public final class EditorActivity extends Activity {
     }
 
     private void updateResult() {
+        syncCrop();
         Item it = current;
         if (it == null || it.info == null) {
             resultLbl.setText("");
@@ -814,7 +875,8 @@ public final class EditorActivity extends Activity {
             List<Double[]> segs = EditEngine.keepSegments(x, it.info.duration);
             Double kept = EditEngine.keptDuration(segs, it.info.duration);
             double sp = Math.min(4.0, Math.max(0.25, EditEngine.num(x.speed, 1.0)));
-            resultLbl.setText("Result: " + (kept == null ? "?" : EditEngine.hms(kept / sp)) + " · " + outName(it));
+            int[] sz = EditEngine.outSize(x, it.name, it.info);
+            resultLbl.setText("Result: " + (kept == null ? "?" : EditEngine.hms(kept / sp)) + (sz == null ? "" : " · " + sz[0] + "×" + sz[1]) + " · " + outName(it));
             resultLbl.setTextColor(Ui.MUTED);
         } catch (IllegalArgumentException e) {
             resultLbl.setText("⚠ " + e.getMessage());

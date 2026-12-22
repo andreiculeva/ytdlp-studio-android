@@ -91,6 +91,8 @@ final class DownloadManager {
         this.app = app;
         prefs = app.getSharedPreferences("studio", Context.MODE_PRIVATE);
         load();
+        File[] stale = workRoot().listFiles((d, n) -> n.endsWith(".cookies"));
+        if (stale != null) for (File f : stale) Storage.deleteTree(f);   // left behind if the app was killed
         initEngine();
     }
 
@@ -136,14 +138,17 @@ final class DownloadManager {
     /** Runs `yt-dlp -J --flat-playlist` and returns the JSON (or an error message). */
     void inspect(String url, Opts o, Consumer<JSONObject> ok, Consumer<String> fail) {
         pool.execute(() -> {
+            File cookies = new File(workRoot(), "inspect-" + System.nanoTime() + ".cookies");
             try {
                 YoutubeDLRequest r = new YoutubeDLRequest(url);
+                Opts eff = o.copy();
+                eff.cookiesPath = Accounts.prepare(app, url, o.cookiesPath, cookies);
                 List<String> a = new ArrayList<>();
                 a.add("-J");
                 a.add("--flat-playlist");
                 a.add("--no-warnings");
                 a.add(o.playlist ? "--yes-playlist" : "--no-playlist");
-                a.addAll(ArgsBuilder.network(o));
+                a.addAll(ArgsBuilder.network(eff));
                 a.add("--");
                 r.addCommands(a);
                 YoutubeDLResponse resp = YoutubeDL.getInstance().execute(r, null, false, null);
@@ -152,8 +157,10 @@ final class DownloadManager {
                 JSONObject j = new JSONObject(brace > 0 ? out.substring(brace) : out);
                 main.post(() -> ok.accept(j));
             } catch (Throwable t) {
-                String m = t.getMessage() == null ? t.toString() : t.getMessage();
+                String m = firstLine(t.getMessage() == null ? t.toString() : t.getMessage());
                 main.post(() -> fail.accept(m));
+            } finally {
+                Storage.deleteTree(cookies);
             }
         });
     }
@@ -192,6 +199,10 @@ final class DownloadManager {
 
     // ───────────────────────────────────────────── queue operations
     int add(List<String> urls, Opts o, String title) {
+        return add(urls, o, title, "");
+    }
+
+    int add(List<String> urls, Opts o, String title, String videoPassword) {
         int n = 0;
         synchronized (jobs) {
             outer:
@@ -199,7 +210,9 @@ final class DownloadManager {
                 if (o.formatOverride.isEmpty()) {
                     for (Job j : jobs) if (j.url.equals(u) && !j.isFinished()) continue outer;
                 }
-                jobs.add(new Job(u, o.copy(), urls.size() == 1 ? title : null));
+                Job nj = new Job(u, o.copy(), urls.size() == 1 ? title : null);
+                nj.videoPassword = videoPassword;
+                jobs.add(nj);
                 n++;
             }
         }
@@ -258,6 +271,20 @@ final class DownloadManager {
         finishedNotified = false;
         schedule();
         save();
+    }
+
+    /** After signing in: retries everything from that site that failed for a reason a login can fix. */
+    int retryAfterLogin(Site s) {
+        int n = 0;
+        for (Job j : snapshot()) {
+            Site js = Site.of(j.url);
+            if (j.status != Job.St.ERROR || js == null || !js.key.equals(s.key)) continue;
+            Problem p = Problem.of(j.error, j.url, false);
+            if (p.kind != Problem.Kind.LOGIN && !p.loginMayHelp) continue;
+            retry(j);
+            n++;
+        }
+        return n;
     }
 
     void cancel(Job j) {
@@ -356,11 +383,18 @@ final class DownloadManager {
         if (finishedNotified) return;
         finishedNotified = true;
         int done = 0, failed = 0;
+        String login = null;
         for (Job j : snapshot()) {
             if (j.isDone()) done++;
-            else if (j.status == Job.St.ERROR) failed++;
+            else if (j.status == Job.St.ERROR) {
+                failed++;
+                if (!j.prompted) {
+                    Problem p = Problem.of(j.error, j.url, Accounts.signedIn(app, j.url));
+                    if (p.kind == Problem.Kind.LOGIN) login = p.title;
+                }
+            }
         }
-        DownloadService.notifyFinished(app, done, failed);
+        DownloadService.notifyFinished(app, done, failed, login);
     }
 
     // ───────────────────────────────────────────── running one job (worker thread)
@@ -380,6 +414,15 @@ final class DownloadManager {
     }
 
     private void run(Job j) {
+        File cookies = new File(workRoot(), j.id + ".cookies");
+        try {
+            run(j, cookies);
+        } finally {
+            Storage.deleteTree(cookies);
+        }
+    }
+
+    private void run(Job j, File cookies) {
         File work = workDir(j);
         //noinspection ResultOfMethodCallIgnored
         work.mkdirs();
@@ -388,9 +431,16 @@ final class DownloadManager {
         printFile.delete();
         j.started = System.currentTimeMillis();
 
-        List<String> args = ArgsBuilder.build(j.opts, work, printFile, archiveFile(), false);
+        Opts eff = j.opts.copy();
+        eff.cookiesPath = Accounts.prepare(app, j.url, j.opts.cookiesPath, cookies);
+        List<String> args = ArgsBuilder.build(eff, work, printFile, archiveFile(), false);
         YoutubeDLRequest req = new YoutubeDLRequest(j.url);
-        req.addCommands(args);
+        List<String> real = new ArrayList<>(args);
+        if (!j.videoPassword.isEmpty()) {          // added here so it never shows up in the log
+            real.add(real.size() - 1, "--video-password");
+            real.add(real.size() - 1, j.videoPassword);
+        }
+        req.addCommands(real);
         List<String> shown = new ArrayList<>();
         shown.add("yt-dlp");
         shown.addAll(args);
@@ -430,9 +480,12 @@ final class DownloadManager {
             finish(j);
             return;
         }
-        if (!ok) {
+        // yt-dlp reports failure even when only one playlist item failed: keep whatever did finish.
+        boolean some = false;
+        for (String line : readLines(printFile)) some |= new File(line).isFile();
+        if (!ok && j.error.isEmpty()) j.error = firstLine(failMsg);
+        if (!ok && !some) {
             j.status = Job.St.ERROR;
-            if (j.error.isEmpty()) j.error = firstLine(failMsg);
             j.log("ERROR: " + j.error);
             Storage.deleteTree(work);
             //noinspection ResultOfMethodCallIgnored

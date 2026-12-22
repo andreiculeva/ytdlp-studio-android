@@ -57,13 +57,13 @@ public final class DownloadService extends Service {
         return b.setSmallIcon(R.drawable.ic_stat).setContentIntent(pi).setColor(0xFF7C5CFF);
     }
 
-    static void notifyFinished(Context c, int done, int failed) {
+    static void notifyFinished(Context c, int done, int failed, String login) {
         channels(c);
         if (done + failed == 0) return;
         String text = done + " finished" + (failed > 0 ? " · " + failed + " failed" : "");
         Notification n = builder(c, CH_DONE)
-                .setContentTitle(failed > 0 ? "Downloads finished with errors" : "Downloads complete")
-                .setContentText(text)
+                .setContentTitle(login != null ? login : failed > 0 ? "Downloads finished with errors" : "Downloads complete")
+                .setContentText(login != null ? "Tap to sign in and continue · " + text : text)
                 .setAutoCancel(true)
                 .build();
         try {

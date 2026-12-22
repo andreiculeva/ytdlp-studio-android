@@ -39,6 +39,10 @@ final class EditEngine {
         String crf = "23", preset = "veryfast", gifWidth = "480", gifFps = "12";
         boolean keepMeta = true, keepCover = true;
         String title = "", artist = "", album = "", date = "", genre = "", cover = "";
+        /** Crop as fractions {x, y, w, h} of the displayed picture; null = none. */
+        double[] crop;
+        /** Exact output size after cropping; 0 = whatever the crop gives. */
+        int outW, outH;
 
         EditOpts copy() {
             try {
@@ -53,6 +57,18 @@ final class EditEngine {
         Double duration;
         boolean hasAudio, hasVideo;
         Integer coverIndex, width, height, sampleRate;
+        /** Phone videos are often stored sideways with a rotation flag. */
+        boolean turned;
+
+        int dispW() {
+            Integer v = turned ? height : width;
+            return v == null || v <= 0 ? 1920 : v;
+        }
+
+        int dispH() {
+            Integer v = turned ? width : height;
+            return v == null || v <= 0 ? 1080 : v;
+        }
         String vcodec = "", acodec = "";
         final Map<String, String> tags = new HashMap<>();
 
@@ -267,8 +283,12 @@ final class EditEngine {
 
         boolean coverCapable = key.equals("mp3") || key.equals("m4a") || key.equals("alac") || key.equals("flac");
 
+        boolean cropped = info.hasVideo && !audioOut && (!CropMath.isFull(e.crop) || e.outW > 0);
+        if (cropped && e.fastCopy) notes.add("Fast cut can't crop, so the video was re-encoded.");
+        if (audioOut && e.crop != null && info.hasVideo) notes.add("Crop ignored: the output is audio only.");
+
         // ── fast lossless cut
-        if (e.fastCopy) {
+        if (e.fastCopy && !cropped) {
             if (segs.size() == 1) {
                 double s = segs.get(0)[0];
                 Double en = segs.get(0)[1];
@@ -318,9 +338,11 @@ final class EditEngine {
         List<String> vf = new ArrayList<>();
         if (vOk) {
             if (speed != 1) vf.add("setpts=PTS/" + g(speed));
-            if (!e.vHeight.equals("Original") && !key.equals("gif")) vf.add("scale=-2:" + (int) num(e.vHeight, 720));
-            if (!e.vFps.equals("Original") && !key.equals("gif")) vf.add("fps=" + e.vFps);
+            if (cropped && !CropMath.isFull(e.crop)) vf.add(CropMath.filter(e.crop));
+            if (cropped && e.outW > 0 && !key.equals("gif")) vf.add("scale=" + e.outW + ":" + e.outH + ",setsar=1");
             if (rot != null) vf.add(rot);
+            if (!(cropped && e.outW > 0) && !e.vHeight.equals("Original") && !key.equals("gif")) vf.add("scale=-2:" + (int) num(e.vHeight, 720));
+            if (!e.vFps.equals("Original") && !key.equals("gif")) vf.add("fps=" + e.vFps);
             if (fi > 0) vf.add("fade=t=in:st=0:d=" + g(fi));
             if (fo > 0 && outDur != null) vf.add(String.format(Locale.US, "fade=t=out:st=%.3f:d=%s", Math.max(0, outDur - fo), g(fo)));
         }
@@ -422,7 +444,8 @@ final class EditEngine {
                     break;
                 case "opus":
                 case "webm":
-                    add(a, "-c:a", "libopus", "-b:a", vbr ? "192k" : br);
+                    // Opus allows at most 256k for one channel, so 320k would fail on mono files
+                    add(a, "-c:a", "libopus", "-b:a", vbr ? "192k" : br.equals("320k") ? "256k" : br);
                     break;
                 case "ogg":
                     add(a, "-c:a", "libvorbis");
@@ -479,6 +502,34 @@ final class EditEngine {
         a.addAll(meta);
         a.add(dst);
         return new Result(a, outDur, notes);
+    }
+
+    /** Final picture size {w, h}, or null when the output has no picture. */
+    static int[] outSize(EditOpts e, String src, MediaInfo info) {
+        String key = resolveKey(e, src, info);
+        if (!info.hasVideo || info.width == null || info.height == null || AUDIO_KEYS.contains(key)) return null;
+        boolean crop = !CropMath.isFull(e.crop), gif = key.equals("gif");
+        double w = crop ? CropMath.px(info.dispW(), e.crop[2]) : info.dispW(), h = crop ? CropMath.px(info.dispH(), e.crop[3]) : info.dispH();
+        boolean exact = e.outW > 0 && !gif;
+        if (exact) {
+            w = e.outW;
+            h = e.outH;
+        }
+        if (e.rotate.startsWith("90")) {
+            double t = w;
+            w = h;
+            h = t;
+        }
+        if (gif) {
+            double gw = (int) num(e.gifWidth, 480);
+            return new int[]{(int) gw, (int) Math.round(h * gw / w)};
+        }
+        if (!exact && !e.vHeight.equals("Original")) {
+            double nh = (int) num(e.vHeight, 720);
+            w = 2 * Math.round(w * nh / h / 2);
+            h = nh;
+        }
+        return new int[]{(int) w, (int) h};
     }
 
     private static String rng(Double[] s) {
@@ -553,6 +604,13 @@ final class EditEngine {
                     info.vcodec = s.optString("codec_name");
                     info.width = s.has("width") ? s.optInt("width") : null;
                     info.height = s.has("height") ? s.optInt("height") : null;
+                    double turn = s.optJSONObject("tags") == null ? 0 : s.optJSONObject("tags").optDouble("rotate", 0);
+                    JSONArray side = s.optJSONArray("side_data_list");
+                    if (side != null) for (int k = 0; k < side.length(); k++) {
+                        JSONObject sd = side.optJSONObject(k);
+                        if (sd != null && sd.has("rotation")) turn = sd.optDouble("rotation", 0);
+                    }
+                    info.turned = Math.abs(Math.round(turn)) % 180 == 90;
                     if (info.duration == null) info.duration = optD(s, "duration");
                 }
             }

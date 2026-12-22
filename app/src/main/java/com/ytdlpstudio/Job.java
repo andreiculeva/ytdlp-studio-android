@@ -31,6 +31,10 @@ final class Job {
     volatile String error = "";
     volatile long started, finished;
     volatile String cmd = "";
+    /** Typed by the user for a locked video. Kept in memory only, never saved or logged. */
+    volatile String videoPassword = "";
+    /** The sign-in dialog already popped up by itself for this failure. */
+    volatile boolean prompted;
 
     private final LinkedList<String> log = new LinkedList<>();
     /** Saved outputs: [displayName, contentUri, mime]. */
@@ -82,6 +86,7 @@ final class Job {
         speed = 0;
         error = "";
         cancelReason = null;
+        prompted = false;
     }
 
     JSONObject toJson() throws JSONException {
@@ -117,6 +122,7 @@ final class Job {
         j.progress = (float) o.optDouble("progress", 0);
         j.size = o.optString("size", "");
         j.error = o.optString("error", "");
+        j.prompted = true;               // don't greet people with old errors when the app starts
         JSONArray outs = o.optJSONArray("outputs");
         if (outs != null) {
             for (int i = 0; i < outs.length(); i++) {

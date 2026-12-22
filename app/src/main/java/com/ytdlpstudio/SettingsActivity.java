@@ -31,10 +31,11 @@ import java.util.function.Supplier;
 
 /** Every option, grouped into cards. Changes apply to items added afterwards. */
 public final class SettingsActivity extends Activity {
-    private static final int REQ_TREE = 21, REQ_COOKIES = 22;
+    private static final int REQ_TREE = 21, REQ_COOKIES = 22, REQ_LOGIN = 23;
     private DownloadManager mgr;
     private Opts o;
     private TextView destValue, cookiesValue, ytdlpValue;
+    private LinearLayout logins;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -185,6 +186,16 @@ public final class SettingsActivity extends Activity {
         toggle(k, "Use download time as file date", "Off = file date is set to the upload date", () -> o.noMtime, v -> o.noMtime = v);
         note(k, "Only the finished file is saved to your folder. Partial downloads, separate video/audio streams and temporary files are deleted automatically.");
 
+        // ── logins
+        k = section(c, "Website logins");
+        logins = Ui.column(this);
+        k.addView(logins);
+        Button addLogin = Ui.button(this, "＋  Sign in to a website", true);
+        addLogin.setOnClickListener(v -> pickSite());
+        k.addView(addLogin, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 6, 0, 0));
+        note(k, "For private, age-restricted or members-only content on accounts you own. Logins stay on this phone and are only sent to the website they belong to.");
+        showLogins();
+
         // ── network
         k = section(c, "Network");
         number(k, "Fragment threads (per download)", 1, 32, () -> o.fragThreads, v -> o.fragThreads = v);
@@ -195,7 +206,7 @@ public final class SettingsActivity extends Activity {
         text(k, "User-Agent", "(default)", () -> o.userAgent, v -> o.userAgent = v);
         LinearLayout cr = Ui.row(this);
         LinearLayout cc = Ui.column(this);
-        cc.addView(Ui.text(this, "Cookies file (for logged-in / private content)", 14, Ui.FG, false));
+        cc.addView(Ui.text(this, "Cookies file (for sites without a saved login)", 14, Ui.FG, false));
         cookiesValue = Ui.text(this, o.cookiesPath.isEmpty() ? "None" : "cookies.txt loaded", 12.5f, Ui.MUTED, false);
         cc.addView(cookiesValue);
         cr.addView(cc, Ui.lp(0, Ui.WRAP, 1));
@@ -265,11 +276,57 @@ public final class SettingsActivity extends Activity {
                     recreate();
                 }).setNegativeButton("Cancel", null).show());
         k.addView(resetAll, Ui.margins(Ui.lp(Ui.WRAP, Ui.WRAP), this, 0, 8, 0, 0));
-        TextView about = Ui.text(this, "yt-dlp Studio 1.0 · yt-dlp + Python + FFmpeg run on-device", 12, Ui.DIM, false);
+        TextView about = Ui.text(this, "yt-dlp Studio 1.3 · yt-dlp + Python + FFmpeg run on-device", 12, Ui.DIM, false);
         about.setGravity(Gravity.CENTER);
         about.setPadding(0, dp(18), 0, 0);
         c.addView(about, Ui.lp(Ui.MATCH, Ui.WRAP));
         return root;
+    }
+
+    // ───────────────────────────────────────────── website logins
+    private void showLogins() {
+        logins.removeAllViews();
+        for (Site s : Accounts.list(this)) {
+            LinearLayout r = Ui.row(this);
+            LinearLayout col = Ui.column(this);
+            col.addView(Ui.text(this, s.name, 14.5f, Ui.FG, false));
+            String when = java.text.DateFormat.getDateInstance().format(new java.util.Date(Accounts.file(this, s).lastModified()));
+            col.addView(Ui.text(this, "✓ Signed in · " + when, 12, Ui.GREEN, false));
+            r.addView(col, Ui.lp(0, Ui.WRAP, 1));
+            Button out = Ui.button(this, "Sign out", false);
+            out.setOnClickListener(v -> {
+                Accounts.signOut(this, s);
+                showLogins();
+                toast("Signed out of " + s.name);
+            });
+            r.addView(out);
+            logins.addView(r, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 4, 0, 4));
+        }
+        if (logins.getChildCount() == 0) logins.addView(Ui.text(this, "No saved logins", 13, Ui.DIM, false));
+    }
+
+    private void pickSite() {
+        String[] names = new String[Site.KNOWN.length + 1];
+        for (int i = 0; i < Site.KNOWN.length; i++) names[i] = Site.KNOWN[i].name;
+        names[names.length - 1] = "Another website…";
+        new AlertDialog.Builder(this).setTitle("Sign in to").setItems(names, (d, w) -> {
+            if (w < Site.KNOWN.length) {
+                startActivityForResult(LoginActivity.intent(this, Site.KNOWN[w], false), REQ_LOGIN);
+                return;
+            }
+            EditText e = Ui.edit(this, "example.com", false);
+            e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+            LinearLayout box = Ui.column(this);
+            box.setPadding(dp(22), dp(10), dp(22), 0);
+            box.addView(e);
+            new AlertDialog.Builder(this).setTitle("Website address").setView(box).setPositiveButton("Open", (d2, w2) -> {
+                String u = e.getText().toString().trim();
+                if (!u.contains("://")) u = "https://" + u;
+                Site s = Site.of(u);
+                if (s == null || !s.key.contains(".")) toast("That doesn't look like a website address");
+                else startActivityForResult(LoginActivity.intent(this, s, false), REQ_LOGIN);
+            }).setNegativeButton("Cancel", null).show();
+        }).show();
     }
 
     // ───────────────────────────────────────────── builders
@@ -392,6 +449,15 @@ public final class SettingsActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == REQ_LOGIN) {
+            showLogins();
+            String key = res == RESULT_OK && data != null ? data.getStringExtra(LoginActivity.EXTRA_SITE) : null;
+            if (key != null) {
+                int n = mgr.retryAfterLogin(Site.byKey(key));
+                toast("Signed in to " + Site.byKey(key).name + (n > 0 ? " · retrying " + n + " failed" : ""));
+            }
+            return;
+        }
         if (res != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
         if (req == REQ_TREE) {
