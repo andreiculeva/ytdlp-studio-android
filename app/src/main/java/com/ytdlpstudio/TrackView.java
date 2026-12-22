@@ -142,7 +142,19 @@ final class TrackView extends View {
         return 28 * d - scrollY;
     }
 
-    private static final float MAIN = 58, LANE = 32, SOUND = 36, GAP = 5;
+    private static final float MAIN = 58, LANE = 32, GAP = 5;
+
+    private boolean onlySound() {
+        return host.project().kind.equals("audio");
+    }
+
+    private float soundH() {
+        return onlySound() ? 62 : 36;
+    }
+
+    private float mainH() {
+        return onlySound() ? 0 : MAIN + 10;
+    }
 
     private int lanes(boolean sounds) {
         int n = 0;
@@ -153,12 +165,12 @@ final class TrackView extends View {
     }
 
     private float layerY(int lane) {
-        return mainY() + (MAIN + 10 + lane * (LANE + GAP)) * d;
+        return mainY() + (mainH() + lane * (LANE + GAP)) * d;
     }
 
     private float soundY(int lane) {
         int n = lanes(false);
-        return mainY() + (MAIN + 10 + n * (LANE + GAP) + lane * (SOUND + GAP)) * d;
+        return mainY() + (mainH() + n * (LANE + GAP) + lane * (soundH() + GAP)) * d;
     }
 
     private float contentH() {
@@ -212,12 +224,12 @@ final class TrackView extends View {
         if (p.sounds.isEmpty() && !p.clips.isEmpty()) {
             float a = x(0), b = Math.max(a + 150 * d, x(p.total())), t = soundY(0);
             fill.setColor(Ui.SURFACE);
-            c.drawRoundRect(a, t, b, t + SOUND * d, 8 * d, 8 * d, fill);
+            c.drawRoundRect(a, t, b, t + soundH() * d, 8 * d, 8 * d, fill);
             float tx = Math.max(a, 0) + 12 * d;
-            icon(c, note, tx + 7 * d, t + SOUND * d / 2, 15);
+            icon(c, note, tx + 7 * d, t + soundH() * d / 2, 15);
             text.setColor(Ui.MUTED);
             text.setTextSize(13 * d);
-            c.drawText("Add music", tx + 22 * d, t + SOUND * d / 2 + 4.5f * d, text);
+            c.drawText("Add music", tx + 22 * d, t + soundH() * d / 2 + 4.5f * d, text);
             text.setTextSize(11.5f * d);
         }
         selected(c, p);
@@ -362,7 +374,7 @@ final class TrackView extends View {
     }
 
     private void sound(Canvas c, Project.Sound s, float W) {
-        float a = x(s.start) + .75f * d, b = x(s.end()) - .75f * d, y = soundY(s.lane), h = SOUND * d;
+        float a = x(s.start) + .75f * d, b = x(s.end()) - .75f * d, y = soundY(s.lane), h = soundH() * d;
         if (b < 0 || a > W) return;
         c.save();
         r.set(a, y, b, y + h);
@@ -422,7 +434,7 @@ final class TrackView extends View {
                 for (Project.Layer l : p.layers) if (l.id.equals(id)) return new float[]{x(l.start), layerY(l.lane), x(l.end()), layerY(l.lane) + LANE * d};
                 return null;
             case "sound":
-                for (Project.Sound s : p.sounds) if (s.id.equals(id)) return new float[]{x(s.start), soundY(s.lane), x(s.end()), soundY(s.lane) + SOUND * d};
+                for (Project.Sound s : p.sounds) if (s.id.equals(id)) return new float[]{x(s.start), soundY(s.lane), x(s.end()), soundY(s.lane) + soundH() * d};
                 return null;
             default: return null;
         }
@@ -488,12 +500,12 @@ final class TrackView extends View {
     private String[] find(float px, float py) {
         Project p = host.project();
         double t = at(px);
-        if (py >= mainY() && py <= mainY() + MAIN * d) {
+        if (!onlySound() && py >= mainY() && py <= mainY() + MAIN * d) {
             for (int i = 0; i < p.clips.size(); i++) if (t >= left(p, i) && t < right(p, i)) return new String[]{"clip", p.clips.get(i).id};
             return null;
         }
         for (Project.Layer l : p.layers) if (py >= layerY(l.lane) - 2 * d && py <= layerY(l.lane) + (LANE + 2) * d && t >= l.start && t < l.end()) return new String[]{"layer", l.id};
-        for (Project.Sound s : p.sounds) if (py >= soundY(s.lane) - 2 * d && py <= soundY(s.lane) + (SOUND + 2) * d && t >= s.start && t < s.end()) return new String[]{"sound", s.id};
+        for (Project.Sound s : p.sounds) if (py >= soundY(s.lane) - 2 * d && py <= soundY(s.lane) + (soundH() + 2) * d && t >= s.start && t < s.end()) return new String[]{"sound", s.id};
         return null;
     }
 
@@ -685,7 +697,7 @@ final class TrackView extends View {
                 return;
             }
         }
-        if (p.sounds.isEmpty() && ey > soundY(0) && ey < soundY(0) + SOUND * d && ex > x(0)) {
+        if (p.sounds.isEmpty() && ey > soundY(0) && ey < soundY(0) + soundH() * d && ex > x(0)) {
             Ui.tick(this);
             host.onAddSound();
             return;

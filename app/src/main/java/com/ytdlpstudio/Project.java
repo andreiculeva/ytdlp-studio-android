@@ -107,6 +107,7 @@ final class Project {
         public int keyColor = 0xFF00FF00;
         public float keyRange = .35f;
         public int lane;
+        public String name = "";
         /** Where the picture came from before parts were erased, so they can be brought back. */
         public String orig = "";
         public float[] crop = {0, 0, 1, 1};
@@ -155,6 +156,9 @@ final class Project {
     public String kind = "video";
     /** Photos have an exact size in pixels, and may have no background at all. */
     public int pw, ph;
+    /** Collage: rows like "r1,2" or columns like "c2,1", the gap between cells and their corners. */
+    public String grid = "";
+    public float gridGap = .02f, gridRound;
     public boolean clear;
     final List<Clip> clips = new ArrayList<>();
     final List<Layer> layers = new ArrayList<>();

@@ -86,9 +86,14 @@ final class Exporter {
         this.stop = stop;
     }
 
+    /** Whether this phone can make videos of this kind at a useful size. */
     static boolean canEncode(String mime) {
         for (MediaCodecInfo i : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos())
-            if (i.isEncoder()) for (String t : i.getSupportedTypes()) if (t.equalsIgnoreCase(mime)) return true;
+            if (i.isEncoder()) for (String t : i.getSupportedTypes()) if (t.equalsIgnoreCase(mime)) try {
+                if (i.getCapabilitiesForType(t).getVideoCapabilities().isSizeSupported(1280, 720)) return true;
+            } catch (RuntimeException ignored) {
+                // look at the next one
+            }
         return false;
     }
 

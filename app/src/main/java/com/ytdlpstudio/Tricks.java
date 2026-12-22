@@ -58,6 +58,19 @@ final class Tricks {
         }
     }
 
+    /** Runs part of a file's sound through a filter. */
+    static File sound(Context c, String path, String filter, long in, long len, File dir, DoubleConsumer progress, BooleanSupplier stop) throws IOException {
+        File out = new File(dir, Project.newId() + ".m4a");
+        try {
+            run(c, new ArrayList<>(Arrays.asList("-y", "-hide_banner", "-loglevel", "error", "-ss", EditEngine.ff(in / 1e6), "-t", EditEngine.ff(len / 1e6), "-i", path, "-vn", "-map", "0:a:0",
+                    "-af", filter, "-ar", "48000", "-ac", "2", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", out.getPath())), stop);
+            return out;
+        } catch (IOException e) {
+            Storage.deleteTree(out);
+            throw e;
+        }
+    }
+
     private static void run(Context c, List<String> args, BooleanSupplier stop) throws IOException {
         Object tag = new Object();
         Thread t = new Thread(() -> {

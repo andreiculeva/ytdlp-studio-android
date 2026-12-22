@@ -172,7 +172,7 @@ public final class EditorActivity extends Activity {
 
         FrameLayout both = new FrameLayout(this);
         root.addView(both, Ui.lp(Ui.MATCH, 0, 1));
-        LinearLayout em = Ui.empty(this, R.drawable.ic_scissors, "Edit a video or song", "Trim, crop, change speed and volume, or turn a video into an MP3. Your original file isn't touched.");
+        LinearLayout em = Ui.empty(this, R.drawable.ic_scissors, "Convert videos and songs", "Trim, crop, change speed and volume, or turn a video into an MP3. Your original file isn't touched.");
         Btn choose = new Btn(this, "Choose files", R.drawable.ic_folder_open, Btn.PRIMARY);
         choose.setOnClickListener(v -> pickFiles());
         em.addView(choose, Ui.margins(Ui.lp(Ui.WRAP, dp(50)), this, 0, 22, 0, 0));

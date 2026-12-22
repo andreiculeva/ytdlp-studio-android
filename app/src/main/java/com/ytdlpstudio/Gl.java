@@ -138,9 +138,18 @@ final class Gl {
         return t[0];
     }
 
+    private static Boolean npot;
+
     static int texture(Bitmap b) {
         int t = texture(false);
         GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, b, 0);
+        if (Math.max(b.getWidth(), b.getHeight()) > 1200) {              // big pictures stay crisp when shown small
+            if (npot == null) npot = String.valueOf(GLES20.glGetString(GLES20.GL_EXTENSIONS)).contains("texture_npot") || String.valueOf(GLES20.glGetString(GLES20.GL_VERSION)).contains("ES 3");
+            if (npot) {
+                GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D);
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR_MIPMAP_LINEAR);
+            }
+        }
         return t;
     }
 

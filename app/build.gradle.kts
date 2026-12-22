@@ -64,4 +64,6 @@ android {
 dependencies {
     implementation("io.github.junkfood02.youtubedl-android:library:$ytdlpAndroid")
     implementation("io.github.junkfood02.youtubedl-android:ffmpeg:$ytdlpAndroid")
+    // Finds the subject of a photo, on the phone itself. The model comes from Google Play services the first time it's used.
+    implementation("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")
 }

@@ -18,6 +18,7 @@
     <application
         android:name=".StudioApp"
         android:allowBackup="false"
+        android:largeHeap="true"
         android:requestLegacyExternalStorage="true"
         android:icon="@drawable/ic_launcher"
         android:roundIcon="@drawable/ic_launcher"
@@ -58,11 +59,6 @@
             </intent-filter>
         </activity>
 
-        <activity
-            android:name=".ProjectsActivity"
-            android:exported="false"
-            android:label="Edit" />
-
         <!-- The multi-track video editor -->
         <activity
             android:name=".StudioActivity"
@@ -78,6 +74,29 @@
                 <data android:mimeType="image/*" />
             </intent-filter>
         </activity>
+        <activity-alias
+            android:name=".PhotoEdit"
+            android:exported="true"
+            android:label="Edit photo"
+            android:targetActivity=".StudioActivity">
+            <intent-filter android:label="Edit photo">
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".SoundEdit"
+            android:exported="true"
+            android:label="Edit sound"
+            android:targetActivity=".StudioActivity">
+            <intent-filter android:label="Edit sound">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="audio/*" />
+            </intent-filter>
+        </activity-alias>
 
         <activity
             android:name=".LoginActivity"

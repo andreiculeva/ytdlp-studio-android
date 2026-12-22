@@ -57,9 +57,9 @@ final class Compositor {
     Compositor(Context ctx) throws IOException {
         c = ctx.getApplicationContext();
         String v = Assets.text(c, "shaders/quad.vert"), f = Assets.text(c, "shaders/picture.frag");
-        video = new Gl.Program(v, f, "#extension GL_OES_EGL_image_external : require\n#define OES 1\n");
-        bitmap = new Gl.Program(v, f, "#define PREMUL 1\n");
-        plain = new Gl.Program(v, f, "");
+        video = new Gl.Program(v, f.replace("SAMPLER", "samplerExternalOES"), "#extension GL_OES_EGL_image_external : require\n");
+        bitmap = new Gl.Program(v, f.replace("SAMPLER", "sampler2D"), "#define PREMUL 1\n");
+        plain = new Gl.Program(v, f.replace("SAMPLER", "sampler2D"), "");
         blur = new Gl.Program(v, Assets.text(c, "shaders/blur.frag"), "");
         trans = new Gl.Program(v, Assets.text(c, "shaders/transition.frag"), "");
         copy = new Gl.Program(v, "precision mediump float; uniform sampler2D uSrc; varying vec2 vUv; void main() { gl_FragColor = vec4(texture2D(uSrc, vUv).rgb, 1.0); }", "");

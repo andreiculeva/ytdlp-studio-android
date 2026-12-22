@@ -69,7 +69,8 @@ public final class MainActivity extends OptionsHost implements DownloadManager.L
         mgr = DownloadManager.get(this);
         accentShown = Ui.ACCENT;
         openAtStart = b == null ? "" : b.getString("open", "");
-        setContentView(buildUi());
+        setContentView(shell(buildUi()));
+        tab(b != null && b.getBoolean("editor"));
         askPermissions();
         lastCrash();
         handleIntent(getIntent());
@@ -82,6 +83,7 @@ public final class MainActivity extends OptionsHost implements DownloadManager.L
     protected void onSaveInstanceState(Bundle b) {
         super.onSaveInstanceState(b);
         b.putString("open", openOptions());
+        b.putBoolean("editor", editing);
     }
 
     @Override
@@ -92,6 +94,7 @@ public final class MainActivity extends OptionsHost implements DownloadManager.L
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (Intent.ACTION_SEND.equals(intent.getAction())) tab(false);
         handleIntent(intent);
     }
 
@@ -106,6 +109,96 @@ public final class MainActivity extends OptionsHost implements DownloadManager.L
         mgr.addListener(this);
         syncControls();
         onChanged();
+        if (editing) studio.refresh();
+    }
+
+    // ───────────────────────────────────────────── the two tabs
+    private View downloads, editorPage, tabs;
+    private EditorHome studio;
+    private final View[] tabBtn = new View[2];
+    private boolean editing;
+
+    /** Downloads and Editor, with a bar at the bottom to switch. */
+    private View shell(View home) {
+        downloads = home;
+        android.widget.FrameLayout pages = new android.widget.FrameLayout(this);
+        pages.addView(home);
+        LinearLayout e = Ui.column(this);
+        e.setBackgroundColor(Ui.BG);
+        LinearLayout bar = Ui.row(this);
+        bar.setPadding(dp(20), dp(6), dp(8), dp(6));
+        bar.setMinimumHeight(dp(58));
+        bar.addView(Ui.text(this, "Editor", 27, Ui.FG, true));
+        e.addView(bar);
+        studio = new EditorHome(this);
+        e.addView(studio, Ui.lp(Ui.MATCH, 0, 1));
+        editorPage = e;
+        pages.addView(e);
+        LinearLayout nav = Ui.row(this);
+        nav.setBackgroundColor(Ui.SURFACE);
+        nav.setGravity(Gravity.CENTER);
+        nav.setPadding(dp(12), dp(7), dp(12), dp(7));
+        String[] names = {"Downloads", "Editor"};
+        int[] icons = {R.drawable.ic_download, R.drawable.ic_scissors};
+        for (int i = 0; i < 2; i++) {
+            int n = i;
+            LinearLayout t = Ui.column(this);
+            t.setGravity(Gravity.CENTER);
+            t.addView(Ui.icon(this, icons[i], Ui.MUTED, 23));
+            TextView l = Ui.text(this, names[i], 12.5f, Ui.MUTED, true);
+            l.setPadding(0, dp(5), 0, 0);
+            t.addView(l, Ui.lp(Ui.WRAP, Ui.WRAP));
+            t.setContentDescription(names[i] + " tab");
+            Ui.press(t);
+            t.setOnClickListener(v -> {
+                Ui.tick(v);
+                tab(n == 1);
+            });
+            tabBtn[i] = t;
+            nav.addView(t, panes ? Ui.lp(dp(200), dp(50)) : Ui.lp(0, dp(50), 1));
+        }
+        tabs = nav;
+        LinearLayout root = Ui.column(this);
+        root.setBackgroundColor(Ui.SURFACE);
+        root.addView(pages, Ui.lp(Ui.MATCH, 0, 1));
+        root.addView(nav, Ui.lp(Ui.MATCH, Ui.WRAP));
+        root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {              // the keyboard needs the room more
+            boolean keys = getResources().getDisplayMetrics().heightPixels - (b - t) > dp(180) && urlBox.hasFocus();
+            int want = keys ? View.GONE : View.VISIBLE;
+            if (tabs.getVisibility() != want) v.post(() -> tabs.setVisibility(want));
+        });
+        return root;
+    }
+
+    private void tab(boolean editor) {
+        boolean slide = editing != editor;
+        editing = editor;
+        if (editor) {
+            hideKeyboard();
+            Snack.flush();
+            if (resumed || slide) studio.refresh();
+        }
+        View in = editor ? editorPage : downloads;
+        (editor ? downloads : editorPage).setVisibility(View.GONE);
+        in.setVisibility(View.VISIBLE);
+        if (slide) {
+            in.setAlpha(.4f);
+            in.animate().alpha(1).setDuration(150).start();
+        }
+        for (int i = 0; i < 2; i++) {
+            boolean on = (i == 1) == editor;
+            tabBtn[i].setSelected(on);
+            tabBtn[i].setBackground(Ui.ripple(this, on ? Ui.RAISED : 0, 14));
+            LinearLayout t = (LinearLayout) tabBtn[i];
+            ((ImageView) t.getChildAt(0)).setImageTintList(ColorStateList.valueOf(on ? Ui.ACCENT : Ui.MUTED));
+            ((TextView) t.getChildAt(1)).setTextColor(on ? Ui.FG : Ui.MUTED);
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (editing) tab(false);
+        else super.onBackPressed();
     }
 
     @Override
@@ -172,9 +265,6 @@ public final class MainActivity extends OptionsHost implements DownloadManager.L
         LinearLayout bar = Ui.row(this);
         bar.setPadding(dp(20), dp(6), dp(8), dp(6));
         bar.addView(Ui.text(this, "Downloads", 27, Ui.FG, true), Ui.lp(0, Ui.WRAP, 1));
-        View edit = Ui.iconButton(this, R.drawable.ic_scissors, "Edit videos and convert files");
-        edit.setOnClickListener(v -> startActivity(new Intent(this, ProjectsActivity.class)));
-        bar.addView(edit);
         View opts = Ui.iconButton(this, R.drawable.ic_sliders_horizontal, "Options");
         opts.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
         panes = Ui.large(this);

@@ -39,6 +39,8 @@ final class Player {
     volatile boolean mute;
     /** Sound-only projects have no picture to draw. */
     volatile boolean blind;
+    /** Loudness of what was just mixed, 0..1. */
+    volatile float left, right;
     private volatile Sound sound;
     private boolean drawing;
     private int tries;
@@ -152,13 +154,18 @@ final class Player {
 
     /** The picture on screen, at full preview size. */
     void snapshot(Consumer<Bitmap> done) {
+        int[] s = project.size(1080);
+        snapshot(s[0], s[1], done);
+    }
+
+    void snapshot(int w, int h, Consumer<Bitmap> done) {
         gl.post(() -> {
             Bitmap b = null;
-            if (comp != null && project.total() > 0) try {
-                int[] s = project.size(1080);
-                comp.draw(Math.min(want, Math.max(0, total - 1000)), s[0], s[1], 4000, true, () -> false);
+            if (comp != null && (project.total() > 0 || project.pw > 0)) try {
+                comp.draw(Math.min(want, Math.max(0, total - 1000)), w, h, 4000, true, () -> false);
                 b = comp.grab();
-            } catch (RuntimeException ignored) {
+            } catch (RuntimeException | OutOfMemoryError e) {
+                android.util.Log.w("Studio", "picture", e);
             }
             Bitmap r = b;
             main.post(() -> done.accept(r));
@@ -290,6 +297,13 @@ final class Player {
                     if (project != on) mix.set(on = project);
                     mix.mix(at, buf, chunk);
                     if (mute) java.util.Arrays.fill(buf, 0);
+                    float a = 0, b = 0;
+                    for (int i = 0; i < buf.length; i += 2) {
+                        a = Math.max(a, Math.abs(buf[i]));
+                        b = Math.max(b, Math.abs(buf[i + 1]));
+                    }
+                    left = a;
+                    right = b;
                     at += chunk;
                     int off = 0;
                     while (off < buf.length && !stop) {

@@ -75,13 +75,15 @@ final class StageView extends View {
     }
 
     private boolean visible(Project.Layer l) {
+        if (l.hidden) return false;
+        if (host.project().kind.equals("photo")) return true;
         long t = host.time();
         return t >= l.start && t < l.end() || t == l.end() && t >= host.project().total();
     }
 
     private Place place() {
         Project.Layer l = layer();
-        if (l != null) return visible(l) ? Place.layer(l, getWidth(), getHeight()) : null;
+        if (l != null) return visible(l) && !l.locked ? Place.layer(l, getWidth(), getHeight()) : null;
         Project.Clip c = clip();
         Project p = host.project();
         if (c == null || !clips || p.clipAt(host.time()) < 0 || p.clips.get(p.clipAt(host.time())) != c) return null;
@@ -227,7 +229,7 @@ final class StageView extends View {
         Project p = host.project();
         for (int i = p.layers.size() - 1; i >= 0; i--) {
             Project.Layer l = p.layers.get(i);
-            if (visible(l) && Place.layer(l, getWidth(), getHeight()).hit(x, y, 8 * d)) return new String[]{"layer", l.id};
+            if (visible(l) && !l.locked && Place.layer(l, getWidth(), getHeight()).hit(x, y, 8 * d)) return new String[]{"layer", l.id};
         }
         int i = clips ? p.clipAt(host.time()) : -1;
         return i >= 0 && Place.clip(p.clips.get(i), getWidth(), getHeight()).hit(x, y, 0) ? new String[]{"clip", p.clips.get(i).id} : null;
@@ -305,7 +307,7 @@ final class StageView extends View {
         if (g && !guideA) Ui.tick(this);
         guideA = g;
         if (l != null) {
-            l.scale = Math.max(.15f, Math.min(12, s0 * scale));
+            l.scale = Math.max(.05f, Math.min(40, s0 * scale));
             l.angle = a;
         } else if (k != null) {
             float s = Math.max(.1f, Math.min(10, s0 * scale));

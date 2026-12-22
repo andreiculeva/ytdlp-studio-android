@@ -1,10 +1,6 @@
 // Colours one picture: adjustments, then a filter, then vignette and grain.
 precision highp float;
-#ifdef OES
-uniform samplerExternalOES uSrc;
-#else
-uniform sampler2D uSrc;
-#endif
+uniform SAMPLER uSrc;      // filled in when the program is made: some drivers look for the video kind by name, even inside #ifdef
 varying vec2 vUv;
 varying vec2 vIn;
 uniform float uAlpha;

@@ -61,6 +61,15 @@ final class CropDialog {
         new CropDialog(a, path, m, at, start, done);
     }
 
+    /** The same for a picture that's already open. w and h are its full size. */
+    static void show(Activity a, Bitmap pic, int w, int h, Crop start, Done done) {
+        EditEngine.MediaInfo m = new EditEngine.MediaInfo();
+        m.hasVideo = true;
+        m.width = w;
+        m.height = h;
+        new CropDialog(a, null, m, 0, start, done).view.setFrame(pic);
+    }
+
     private CropDialog(Activity a, String path, EditEngine.MediaInfo m, double at, Crop start, Done done) {
         this.a = a;
         this.path = path;
@@ -230,7 +239,7 @@ final class CropDialog {
     /** Loads a still frame; while dragging the slider only the newest request is decoded. */
     private void grab(double t) {
         int id = ++want;
-        if (grabber.isShutdown()) return;
+        if (path == null || grabber.isShutdown()) return;
         grabber.execute(() -> {
             if (id != want) return;
             try {
