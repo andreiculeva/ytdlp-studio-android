@@ -241,17 +241,18 @@ final class BrushView extends View {
         } else {
             c.drawBitmap(base, m, pic);
             if (tool == REMOVE) c.drawBitmap(maskPic, null, img, red);
-            else if (painting && fx != null) effect(c, img);
+            else if (painting && fx != null) effect(c, img, true);
         }
     }
 
     /** The blurred or pixelated version, where the mask says so. */
-    private void effect(Canvas c, RectF at) {
+    private void effect(Canvas c, RectF at, boolean screen) {
         c.saveLayer(at, over);
         pic.setFilterBitmap(tool == BLUR);
         c.drawBitmap(fx, null, at, pic);
         pic.setFilterBitmap(true);
-        c.drawBitmap(maskPic, null, at, in);
+        if (screen) c.drawBitmap(maskPic, null, at, in);
+        else masked(c, at);
         c.restore();
     }
 
@@ -663,12 +664,21 @@ final class BrushView extends View {
         remember();
     }
 
+    /** Keeps only what the mask covers. Off screen, Android treats alpha-only pictures differently, so this uses a full one. */
+    private void masked(Canvas c, RectF at) {
+        int[] px = new int[mask.a.length];
+        for (int i = 0; i < px.length; i++) px[i] = mask.a[i] << 24;
+        Bitmap b = Bitmap.createBitmap(px, mask.w, mask.h, Bitmap.Config.ARGB_8888);
+        c.drawBitmap(b, null, at, in);
+        b.recycle();
+    }
+
     /** The picture with everything outside the mask gone. */
     Bitmap cut() {
         Bitmap r = Bitmap.createBitmap(base.getWidth(), base.getHeight(), Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(r);
         c.drawBitmap(base, 0, 0, null);
-        c.drawBitmap(maskPic, null, new RectF(0, 0, r.getWidth(), r.getHeight()), in);
+        masked(c, new RectF(0, 0, r.getWidth(), r.getHeight()));
         return r;
     }
 
@@ -710,7 +720,7 @@ final class BrushView extends View {
             save(a);
             Canvas c = new Canvas(base);
             c.clipRect(a[0], a[1], a[2], a[3]);
-            effect(c, new RectF(0, 0, base.getWidth(), base.getHeight()));
+            effect(c, new RectF(0, 0, base.getWidth(), base.getHeight()), false);
         }
         emptyMask();
     }

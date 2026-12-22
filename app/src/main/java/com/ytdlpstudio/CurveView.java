@@ -86,10 +86,13 @@ final class CurveView extends View {
                 return true;
             }
             case MotionEvent.ACTION_MOVE:
-                if (held < 0) return true;
-                v[channel * 5 + held] = Math.max(0, Math.min(1, (y(0) - e.getY()) / (y(0) - y(1))));
+                pull(e.getY());
+                return true;
+            case MotionEvent.ACTION_UP:
+                pull(e.getY());
+                held = -1;
                 invalidate();
-                moved.run();
+                performClick();
                 return true;
             default:
                 held = -1;
@@ -97,6 +100,15 @@ final class CurveView extends View {
                 performClick();
                 return true;
         }
+    }
+
+    private void pull(float to) {
+        if (held < 0) return;
+        float n = Math.max(0, Math.min(1, (y(0) - to) / (y(0) - y(1))));
+        if (n == v[channel * 5 + held]) return;
+        v[channel * 5 + held] = n;
+        invalidate();
+        moved.run();
     }
 
     @Override

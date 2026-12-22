@@ -440,12 +440,20 @@ final class PhotoTools {
         LinearLayout box = Ui.column(s);
         box.setPadding(0, dp(10), 0, dp(6));
         CurveView c = new CurveView(s, k.curve, s::ready, s::touched);
-        box.addView(Chips.words(s, new String[]{"All", "Red", "Green", "Blue"}, 0, null, i -> {
+        LinearLayout top = Ui.row(s);
+        top.addView(Chips.words(s, new String[]{"All", "Red", "Green", "Blue"}, 0, null, i -> {
             c.channel = i;
             c.invalidate();
-        }));
-        box.addView(c, Ui.margins(Ui.lp(Ui.MATCH, dp(190)), s, 6, 8, 6, 0));
-        box.addView(reset(() -> c.v = k.curve = Project.STRAIGHT.clone(), c::invalidate), Ui.margins(Ui.lp(Ui.WRAP, Ui.WRAP), s, 8, 0, 0, 0));
+        }), Ui.lp(0, Ui.WRAP, 1));
+        View back = Ui.iconButton(s, R.drawable.ic_undo_2, "Reset curves");
+        back.setOnClickListener(v -> {
+            s.set(() -> c.v = k.curve = Project.STRAIGHT.clone());
+            c.invalidate();
+            s.touched();
+        });
+        top.addView(back, Ui.margins(Ui.lp(dp(46), dp(46)), s, 0, 0, 10, 0));
+        box.addView(top);
+        box.addView(c, Ui.margins(Ui.lp(Ui.MATCH, dp(172)), s, 6, 4, 6, 0));
         return box;
     }
 

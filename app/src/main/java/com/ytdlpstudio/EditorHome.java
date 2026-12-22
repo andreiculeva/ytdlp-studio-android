@@ -42,7 +42,7 @@ final class EditorHome extends ScrollView {
         for (int i = 0; i < all.length; i++) {
             if (i % n == 0) {
                 row = Ui.row(a);
-                c.addView(row, Ui.margins(Ui.lp(Ui.MATCH, dp(all.length - i == 1 ? 104 : 118)), a, 0, 0, 0, 12));
+                c.addView(row, Ui.margins(Ui.lp(Ui.MATCH, dp(118)), a, 0, 0, 0, 12));
             }
             boolean last = i % n == n - 1 || i == all.length - 1;
             row.addView(all[i], Ui.margins(Ui.lp(0, Ui.MATCH, 1), a, 0, 0, last ? 0 : 12, 0));

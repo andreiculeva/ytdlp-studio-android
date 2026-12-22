@@ -87,7 +87,8 @@ final class Ui {
 
     /** Tablets and unfolded phones: enough room to show things side by side. */
     static boolean large(Context c) {
-        return c.getResources().getConfiguration().screenWidthDp >= 600;
+        android.content.res.Configuration k = c.getResources().getConfiguration();
+        return k.screenWidthDp >= 600 && k.screenHeightDp >= 480;          // a phone on its side is wide, but not tall enough
     }
 
     static Drawable ripple(Context c, int color, float r) {

@@ -107,6 +107,8 @@ public final class StudioActivity extends Activity implements TrackView.Host, St
         strips = new Strips(this, dp(60), () -> {
             track.invalidate();
             layers.fill();
+            thumbs(inspector);
+            thumbs(panel);
         });
         setContentView(build());
         arrange();
@@ -200,6 +202,12 @@ public final class StudioActivity extends Activity implements TrackView.Host, St
 
     private boolean audio() {
         return p.kind.equals("audio");
+    }
+
+    /** Small pictures arrive one by one; the ones on screen are redrawn. */
+    private static void thumbs(View v) {
+        if (v instanceof LayerThumb) v.invalidate();
+        else if (v instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) thumbs(((ViewGroup) v).getChildAt(i));
     }
 
     /** Whether there's something to work on yet. */
@@ -650,7 +658,10 @@ public final class StudioActivity extends Activity implements TrackView.Host, St
 
     @Override
     public void onLive(long show) {
+        long t0 = System.nanoTime();
         player.set(p);
+        long ms = (System.nanoTime() - t0) / 1_000_000;
+        if (ms > 30) android.util.Log.w("Studio", "slow update " + ms);
         if (show >= 0) {
             player.seek(show);
             clock(show);
@@ -2432,6 +2443,7 @@ public final class StudioActivity extends Activity implements TrackView.Host, St
         LinearLayout box = Ui.column(this);
         TextView info = Ui.text(this, "", 14, Ui.MUTED, false);
         LinearLayout pic = Ui.column(this), rate = Ui.column(this), snd = Ui.column(this), gifs = Ui.column(this);
+        for (View v : new View[]{pic, snd, gifs}) v.setPadding(0, dp(10), 0, 0);
         Runnable show = () -> {
             int[] z = p.size(o.size);
             boolean g = o.format.equals("gif");

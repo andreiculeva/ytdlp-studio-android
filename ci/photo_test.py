@@ -109,7 +109,9 @@ for n in ("Filters", "Adjust", "Colours", "Curves", "Canvas", "Collage"):
     if n == "Curves":
         c = box("Curve")
         touch(c[0] + (c[2] - c[0]) * .5, c[1] + (c[3] - c[1]) * .3)
+        swipe(c[0] + (c[2] - c[0]) * .5, c[1] + (c[3] - c[1]) * .5, c[0] + (c[2] - c[0]) * .5, c[1] + (c[3] - c[1]) * .2, 1500)
         shot("photo_curves_2")
+        check("curves reset", tap(r"^Reset curves$"))
     tap(rf"^Apply {n.lower()}$")
 st = box("Preview")
 touch((st[0] + st[2]) / 2, (st[1] + st[3]) / 2)
@@ -184,6 +186,8 @@ if f:
     shutil.copy(f, "shots/zz_photo.png")
     d = subprocess.run(["ffmpeg", "-v", "error", "-i", f, "-vf", "format=rgba,alphaextract,scale=32:32", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True).stdout
     check(f"cut-out is see-through in the file ({min(d)}..{max(d)})", min(d) < 20 and max(d) > 200)
+    c = [rgba(f, *q)[3] for q in ((20, 60), (20, 100), (100, 250), (460, 250))]
+    check(f"the wand took the sky and left the hills {c}", c[0] < 20 and c[1] < 20 and c[2] > 240 and c[3] > 240)
 adb("shell", "am", "force-stop", PKG)
 studio("art0.jpg", "art1.jpg", "art2.jpg", kind="photo")
 check("several photos make a collage", find(r"^Space between$", 30))
@@ -227,7 +231,7 @@ if f:
         check(f"sound: {name} {hz:.0f} Hz", abs(hz - want) < 14)
 
     def level(t, ch):
-        d = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(t), "-t", ".3", "-i", f, "-ac", "2", "-f", "s16le", "-"], capture_output=True).stdout
+        d = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(t), "-t", "0.3", "-i", f, "-ac", "2", "-f", "s16le", "-"], capture_output=True).stdout
         v = struct.unpack(f"<{len(d) // 2}h", d)[ch::2]
         return 20 * math.log10(max(1, math.sqrt(sum(x * x for x in v) / max(1, len(v)))) / 32768)
     check(f"balance {level(4.5, 0):.0f} / {level(4.5, 1):.0f} dB", level(4.5, 0) > level(4.5, 1) + 30)
