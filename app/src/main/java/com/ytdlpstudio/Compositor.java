@@ -47,6 +47,7 @@ final class Compositor {
     private boolean exact;
     private BooleanSupplier stop;
     private float seconds;
+    private int dbg;
 
     Compositor(Context ctx) throws IOException {
         c = ctx.getApplicationContext();
@@ -263,7 +264,14 @@ final class Compositor {
             }
             g.used = SystemClock.uptimeMillis();
         }
+        Gl.check("before layer");
         if (g != null) picture(bitmap, GLES20.GL_TEXTURE_2D, g.tex, at.ndc(W, H), uv, BITMAP, alpha, l, g.w, g.h, at.w / at.h, key);
+        Gl.check("layer");
+        if (g != null && dbg++ < 40) {
+            java.nio.ByteBuffer q = java.nio.ByteBuffer.allocateDirect(4);
+            GLES20.glReadPixels((int) Math.max(0, Math.min(W - 1, at.cx)), (int) Math.max(0, Math.min(H - 1, H - at.cy)), 1, 1, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, q);
+            android.util.Log.w("Studio", "dbg " + l.kind + " a=" + alpha + " tex=" + g.tex + " " + g.w + "x" + g.h + " at " + at.cx + "," + at.cy + " " + at.w + "x" + at.h + " px " + (q.get(0) & 255) + "," + (q.get(1) & 255) + "," + (q.get(2) & 255) + " col " + Integer.toHexString(l.color));
+        }
     }
 
     // ───────────────────────────────────────────── drawing one picture

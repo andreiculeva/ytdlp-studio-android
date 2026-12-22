@@ -102,7 +102,7 @@ main_y = tl[1] + 57 * D
 mid = (tl[0] + tl[2]) / 2
 
 tap(r"^Play$")
-time.sleep(2.5)
+time.sleep(1)
 shot("playing")
 tap(r"^Pause$", 3)
 c = clock()
@@ -110,6 +110,9 @@ print("clock after playing:", c)
 check("playback moves", c[0] and c[0] > .8)
 check("no preview trouble", not find(r"preview had a problem|couldn't be played|can't show", 0))
 
+tap(r"^Go to start$")
+adb("shell", "input", "swipe", str(int(mid + 150)), str(int(main_y)), str(int(mid + 150 - 62 * D * .9)), str(int(main_y)), "900")
+time.sleep(1)
 touch(mid, main_y)
 check("tap selects the clip", find(r"^Speed$", 5) and find(r"^Reverse$", 1) or find(r"^Mirror$", 1))
 shot("clip_selected")
@@ -142,11 +145,23 @@ tap(r"^Volume$")
 shot("panel_volume")
 tap(r"^Apply volume$")
 tap(r"^Done with this item$")
+for _ in range(3):
+    if find(r"^Canvas$", 1):
+        break
+    b = box("Text") or box("Split")
+    adb("shell", "input", "swipe", str(int(mid + 300)), str(b[1]), str(int(mid - 350)), str(b[1]), "300")
+    time.sleep(1)
 tap(r"^Canvas$")
 check("canvas panel", tap(r"^9:16$"))
 time.sleep(1.5)
 shot("canvas_9_16")
 tap(r"^Apply canvas$")
+for _ in range(3):
+    if find(r"^Text$", 1):
+        break
+    b = box("Canvas") or box("Filters")
+    adb("shell", "input", "swipe", str(int(mid - 350)), str(b[1]), str(int(mid + 300)), str(b[1]), "300")
+    time.sleep(1)
 tap(r"^Text$")
 time.sleep(1)
 adb("shell", "input", "text", "Hello%sworld")
@@ -278,7 +293,7 @@ S = 1000000
 
 
 def clip(f, w, h, a, b, **k):
-    return dict(id=k.pop("id", f), path=f"{P}/{f}", name=f, image=False, hasAudio=True, w=w, h=h, srcDur=k.pop("src", 4 * S), **{"in": int(a * S), "out": int(b * S)}, **k)
+    return dict(id=k.pop("id", f), path=f"{P}/{f}", name=f, image=False, hasAudio=k.pop("hasAudio", True), w=w, h=h, srcDur=k.pop("src", 4 * S), **{"in": int(a * S), "out": int(b * S)}, **k)
 
 
 full = dict(id="full", name="Everything", updated=1, ratioW=16, ratioH=9, blurBack=False, backColor=-16777216, clips=[

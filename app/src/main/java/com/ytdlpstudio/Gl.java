@@ -144,6 +144,11 @@ final class Gl {
         return t;
     }
 
+    /** Reports graphics errors once each, so a problem on some phone can be found in its log. */
+    static void check(String where) {
+        for (int e; (e = GLES20.glGetError()) != 0; ) android.util.Log.w("Studio", "graphics error 0x" + Integer.toHexString(e) + " at " + where);
+    }
+
     static void free(int tex) {
         if (tex != 0) GLES20.glDeleteTextures(1, new int[]{tex}, 0);
     }

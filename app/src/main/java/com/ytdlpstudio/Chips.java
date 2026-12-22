@@ -86,7 +86,7 @@ final class Chips {
             for (int i = 0; i < boxes.length; i++) {
                 boxes[i].setForeground(i == s ? Ui.round(c, 0, 10, Ui.ACCENT, 2.5f) : null);
                 labels[i].setTextColor(i == s ? Ui.ACCENT : Ui.MUTED);
-                if (icon != null) ((ImageView) boxes[i].getChildAt(0)).setImageTintList(ColorStateList.valueOf(i == s ? Ui.ACCENT : Ui.FG));
+                if (icon != null && (art == null || art[i] == null)) ((ImageView) boxes[i].getChildAt(0)).setImageTintList(ColorStateList.valueOf(i == s ? Ui.ACCENT : Ui.FG));
                 ((View) boxes[i].getParent()).setSelected(i == s);
             }
         };
