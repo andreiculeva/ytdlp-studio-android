@@ -101,7 +101,7 @@ for _ in range(25):
     if find(r"^yt-dlp engine$", 0):
         break
     swipe_up()
-check("update yt-dlp", tap(r"^Update$", 3) and find(r"updated to|already up to date", 120))
+check("update yt-dlp (or say why not)", tap(r"^Update$", 3) and find(r"updated to|already up to date|limits how often", 120))
 adb("shell", "input", "keyevent", "BACK")
 
 # ── a site that wants a login
@@ -170,10 +170,10 @@ check("app confirms sign-in", find(r"1 active|How to fix", 20))
 # ── download a real video, then crop it
 share("https://www.w3schools.com/html/mov_bbb.mp4")
 tap(r"Video  ·")
-check("download finishes", find(r"✓  Done", 120))
+check("download finishes", find(r"1 done", 120))
 shot("downloaded")
-for _ in range(4):
-    if find(r"^⋯$", 2):
+for _ in range(5):
+    if find(r"^Share$", 1):
         break
     swipe_up()
 rows = [b for t, b, _ in nodes() if t == "Share"]

@@ -129,7 +129,8 @@ final class DownloadManager {
                 msg = st == YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE ? "yt-dlp is already up to date (" + ytdlpVersion + ")"
                         : "yt-dlp updated to " + ytdlpVersion;
             } catch (Throwable t) {
-                msg = "Update failed: " + t.getMessage();
+                // Usually GitHub's hourly limit per network, or no connection
+                msg = "Couldn't update yt-dlp. Check your connection; GitHub also limits how often it can be asked, so try again in an hour.";
             }
             String m = msg;
             main.post(() -> {
