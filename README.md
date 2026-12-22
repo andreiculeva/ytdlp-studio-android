@@ -20,9 +20,9 @@ Native Android version of the desktop yt-dlp Studio. yt-dlp, Python and FFmpeg r
 - **Sign in to websites** (Instagram, Facebook, X, TikTok, YouTube, Reddit and others) on their own login page inside the app,
   or import a cookies.txt. Manage saved logins in Options → Website logins
 - **Crop videos** to 9:16, 1:1, 4:5, 16:9, a custom shape or an exact pixel size, with a live preview
-- **✂ Convert & Edit**: convert local files (MP4 → MP3, MKV → MP4, video → GIF…), trim, cut out a section,
+- **Edit and convert**: convert local files (MP4 → MP3, MKV → MP4, video → GIF…), trim, cut out a section,
   lossless fast cut, fades, volume, loudness normalisation, speed, resize, rotate, frame rate, mute,
-  tags and cover art — also from the gallery's Share menu or a finished download's ⋯ menu
+  tags and cover art — also from the gallery's Share menu or tapping a finished download
 
 ## Building the APK
 

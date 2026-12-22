@@ -949,9 +949,25 @@ public final class MainActivity extends Activity implements DownloadManager.List
             });
         }
 
+        /** yt-dlp says "none" when a track is missing and null when it simply doesn't know. */
         private static boolean has(JSONObject f, String k) {
-            String v = f.optString(k, "none");
-            return !v.equals("none") && !v.isEmpty();
+            if (k.equals("vcodec") && "audio only".equals(f.optString("resolution"))) return false;
+            return !f.optString(k).equals("none");
+        }
+
+        private static String codec(JSONObject f, String k) {
+            String v = f.isNull(k) ? "" : f.optString(k).split("\\.")[0].toLowerCase(Locale.ROOT);
+            switch (v) {
+                case "avc1": case "avc3": case "h264": return "H.264";
+                case "hvc1": case "hev1": case "h265": case "hevc": return "H.265";
+                case "av01": return "AV1";
+                case "vp9": case "vp09": return "VP9";
+                case "vp8": case "vp08": return "VP8";
+                case "mp4a": return "AAC";
+                case "ac-3": return "Dolby Digital";
+                case "ec-3": return "Dolby Digital Plus";
+                default: return v.isEmpty() || v.equals("none") ? "" : v.length() <= 4 ? v.toUpperCase(Locale.ROOT) : Character.toUpperCase(v.charAt(0)) + v.substring(1);
+            }
         }
 
         private static void formats(MainActivity a, String url, JSONObject info) {
@@ -981,11 +997,11 @@ public final class MainActivity extends Activity implements DownloadManager.List
                 double tbr = f.optDouble("tbr", Double.NaN), size = f.optDouble("filesize", Double.NaN);
                 if (Double.isNaN(size)) size = f.optDouble("filesize_approx", Double.NaN);
                 int h = f.optInt("height", 0), fps = f.optInt("fps", 0);
-                String main = hv || !ha ? (h > 0 ? h + "p" + (fps > 30 ? fps : "") : f.optString("format_note", f.optString("ext"))) : (Double.isNaN(tbr) ? f.optString("ext").toUpperCase(Locale.ROOT) : Math.round(tbr) + " kbps");
+                String main = hv || !ha ? (h > 0 ? h + "p" + (fps > 30 ? fps : "") : f.isNull("format_note") ? "Original file" : f.optString("format_note")) : (!Double.isNaN(tbr) ? Math.round(tbr) + " kbps" : f.isNull("format_note") ? "Sound" : f.optString("format_note"));
                 List<String> sub = new ArrayList<>();
                 sub.add(f.optString("ext").toUpperCase(Locale.ROOT));
-                if (hv) sub.add(f.optString("vcodec").split("\\.")[0]);
-                if (ha) sub.add(f.optString("acodec").split("\\.")[0]);
+                if (hv && !codec(f, "vcodec").isEmpty()) sub.add(codec(f, "vcodec"));
+                if (ha && !codec(f, "acodec").isEmpty()) sub.add(codec(f, "acodec"));
                 if (hv && !Double.isNaN(tbr)) sub.add(Math.round(tbr) + " kbps");
                 if (!Double.isNaN(size)) sub.add(Fmt.size(size));
                 String id = f.optString("format_id");
@@ -1046,7 +1062,7 @@ public final class MainActivity extends Activity implements DownloadManager.List
                         r.addView(Ui.text(a, "", 13.5f, Ui.MUTED, false), Ui.margins(Ui.lp(Ui.WRAP, Ui.WRAP), a, 12, 0, 0, 0));
                     }
                     JSONObject e = es.get(i);
-                    Ui.setIcon((ImageView) r.getChildAt(0), on[i] ? R.drawable.ic_circle_check : R.drawable.ic_square, on[i] ? Ui.ACCENT : Ui.DIM);
+                    Ui.setIcon((ImageView) r.getChildAt(0), on[i] ? R.drawable.ic_square_check : R.drawable.ic_square, on[i] ? Ui.ACCENT : Ui.DIM);
                     ((TextView) r.getChildAt(1)).setText(e.optString("title", e.optString("url")));
                     double dur = e.optDouble("duration", Double.NaN);
                     ((TextView) r.getChildAt(2)).setText(Double.isNaN(dur) ? "" : Fmt.eta(dur));

@@ -958,7 +958,7 @@ public final class EditorActivity extends Activity {
             double sp = Math.min(4.0, Math.max(0.25, EditEngine.num(x.speed, 1.0)));
             int[] sz = EditEngine.outSize(x, it.name, it.info);
             String out = outName(it);
-            result.setText("Makes " + out.substring(out.lastIndexOf('.') + 1).toUpperCase(Locale.ROOT) + (kept == null ? "" : ", " + EditEngine.hms(kept / sp)) + (sz == null ? "" : ", " + sz[0] + " × " + sz[1]));
+            result.setText("Makes " + out.substring(out.lastIndexOf('.') + 1).toUpperCase(Locale.ROOT).replace("WEBM", "WebM") + (kept == null ? "" : ", " + EditEngine.hms(kept / sp)) + (sz == null ? "" : ", " + sz[0] + " × " + sz[1]));
             result.setTextColor(Ui.MUTED);
         } catch (IllegalArgumentException e) {
             result.setText(e.getMessage());
