@@ -83,7 +83,7 @@ final class DownloadManager {
     int maxParallel;
     boolean autostart;
     String destUri;
-    volatile boolean engineReady;
+    volatile boolean engineReady, online = true;
     volatile String engineError = "";
     volatile String ytdlpVersion = "";
 
@@ -91,12 +91,42 @@ final class DownloadManager {
         this.app = app;
         prefs = app.getSharedPreferences("studio", Context.MODE_PRIVATE);
         load();
-        File[] stale = workRoot().listFiles((d, n) -> n.endsWith(".cookies"));
+        File[] stale = workRoot().listFiles((d, n) -> n.endsWith(".cookies") || n.endsWith(".insta"));
         if (stale != null) for (File f : stale) Storage.deleteTree(f);   // left behind if the app was killed
+        watchNetwork();
         initEngine();
     }
 
+    // ───────────────────────────────────────────── connection
+    private void watchNetwork() {
+        try {
+            android.net.ConnectivityManager cm = app.getSystemService(android.net.ConnectivityManager.class);
+            online = cm.getActiveNetwork() != null;
+            cm.registerDefaultNetworkCallback(new android.net.ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(android.net.Network n) {
+                    online = true;
+                    main.postDelayed(DownloadManager.this::schedule, 1500);      // give it a moment to settle
+                }
+
+                @Override
+                public void onLost(android.net.Network n) {
+                    online = false;
+                    changed();
+                }
+            });
+        } catch (RuntimeException e) {
+            online = true;                    // can't tell: carry on as usual
+        }
+    }
+
     // ───────────────────────────────────────────── engine
+    void retryEngine() {
+        engineError = "";
+        changed();
+        initEngine();
+    }
+
     private void initEngine() {
         pool.execute(() -> {
             try {
@@ -106,7 +136,7 @@ final class DownloadManager {
                 ytdlpVersion = v == null ? "bundled" : shortVersion(v);
                 engineReady = true;
             } catch (Throwable t) {
-                engineError = "Engine failed to start: " + t.getMessage();
+                engineError = "The download engine didn't start. Tap to try again. " + (t.getMessage() == null ? "" : t.getMessage());
             }
             main.post(() -> {
                 changed();
@@ -143,17 +173,22 @@ final class DownloadManager {
     /** Runs `yt-dlp -J --flat-playlist` and returns the JSON (or an error message). */
     void inspect(String url, Opts o, Consumer<JSONObject> ok, Consumer<String> fail) {
         pool.execute(() -> {
-            File cookies = new File(workRoot(), "inspect-" + System.nanoTime() + ".cookies");
+            File cookies = new File(workRoot(), "inspect-" + System.nanoTime() + ".cookies"), insta = new File(cookies.getPath() + ".insta");
+            String reason = "";
             try {
                 YoutubeDLRequest r = new YoutubeDLRequest(url);
                 Opts eff = o.copy();
                 eff.cookiesPath = Accounts.prepare(app, url, o.cookiesPath, cookies);
                 List<String> a = new ArrayList<>();
+                InstaBrowser.Result ig = insta(url, insta, eff, () -> false);
+                if (ig != null && ig.file != null) r = new YoutubeDLRequest(ig.url);
+                reason = ig == null || !ig.telling() ? "" : ig.error;
                 a.add("-J");
                 a.add("--flat-playlist");
                 a.add("--no-warnings");
                 a.add(o.playlist ? "--yes-playlist" : "--no-playlist");
                 a.addAll(ArgsBuilder.network(eff));
+                a.addAll(instaArgs(ig));
                 a.add("--");
                 r.addCommands(a);
                 YoutubeDLResponse resp = YoutubeDL.getInstance().execute(r, null, false, null);
@@ -162,12 +197,39 @@ final class DownloadManager {
                 JSONObject j = new JSONObject(brace > 0 ? out.substring(brace) : out);
                 main.post(() -> ok.accept(j));
             } catch (Throwable t) {
-                String m = firstLine(t.getMessage() == null ? t.toString() : t.getMessage());
+                String m = reason.isEmpty() ? firstLine(t.getMessage() == null ? t.toString() : t.getMessage()) : reason;
                 main.post(() -> fail.accept(m));
             } finally {
                 Storage.deleteTree(cookies);
+                Storage.deleteTree(insta);
             }
         });
+    }
+
+    // ───────────────────────────────────────────── Instagram
+    /** Reads the post through the built-in browser. Null when the link isn't one it handles. */
+    private InstaBrowser.Result insta(String url, File file, Opts eff, java.util.function.BooleanSupplier stop) {
+        if (!InstaBrowser.handles(url)) return null;
+        Site site = Site.byKey("instagram.com");
+        if (!InstaBrowser.signedIn() && Accounts.has(app, site)) Accounts.toBrowser(app, site);     // login came from a cookies file
+        InstaBrowser.Result r = InstaBrowser.read(app, url, file, stop);
+        if (r.file == null && eff.userAgent.trim().isEmpty() && !eff.cookiesPath.isEmpty()) {
+            try {                                    // yt-dlp's own attempt should at least introduce itself like the browser that signed in
+                eff.userAgent = android.webkit.WebSettings.getDefaultUserAgent(app);
+            } catch (RuntimeException ignored) {
+            }
+        }
+        return r;
+    }
+
+    private List<String> instaArgs(InstaBrowser.Result r) throws java.io.IOException {
+        List<String> a = new ArrayList<>();
+        if (r == null || r.file == null) return a;
+        a.add("--plugin-dirs");
+        a.add(InstaBrowser.plugins(app).getAbsolutePath());
+        a.add("--extractor-args");
+        a.add("instagram:studio_file=" + r.file.getAbsolutePath());
+        return a;
     }
 
     // ───────────────────────────────────────────── listeners
@@ -363,7 +425,7 @@ final class DownloadManager {
             if (processing) {
                 for (Job j : jobs) {
                     if (j.status != Job.St.QUEUED) continue;
-                    if (running >= maxParallel) {
+                    if (running >= maxParallel || !online) {
                         anyQueued = true;
                         break;
                     }
@@ -419,15 +481,21 @@ final class DownloadManager {
     }
 
     private void run(Job j) {
-        File cookies = new File(workRoot(), j.id + ".cookies");
+        File cookies = new File(workRoot(), j.id + ".cookies"), insta = new File(workRoot(), j.id + ".insta");
         try {
-            run(j, cookies);
+            run(j, cookies, insta);
+        } catch (Throwable t) {                 // never leave an item spinning
+            j.status = Job.St.ERROR;
+            if (j.error.isEmpty()) j.error = t.toString();
+            j.log("ERROR: " + t);
+            finish(j);
         } finally {
             Storage.deleteTree(cookies);
+            Storage.deleteTree(insta);
         }
     }
 
-    private void run(Job j, File cookies) {
+    private void run(Job j, File cookies, File insta) throws java.io.IOException {
         File work = workDir(j);
         //noinspection ResultOfMethodCallIgnored
         work.mkdirs();
@@ -439,7 +507,16 @@ final class DownloadManager {
         Opts eff = j.opts.copy();
         eff.cookiesPath = Accounts.prepare(app, j.url, j.opts.cookiesPath, cookies);
         List<String> args = ArgsBuilder.build(eff, work, printFile, archiveFile(), false);
-        YoutubeDLRequest req = new YoutubeDLRequest(j.url);
+        String link = j.url;
+        InstaBrowser.Result ig = insta(j.url, insta, eff, () -> j.cancelReason != null);
+        if (ig != null) {
+            j.log("[browser] " + (ig.file != null ? "Read the post through the built-in browser" : ig.error.isEmpty() ? "Stopped" : ig.error));
+            if (ig.file != null) {
+                link = ig.url;
+                args.addAll(args.size() - 1, instaArgs(ig));
+            } else if (!eff.userAgent.equals(j.opts.userAgent)) args = ArgsBuilder.build(eff, work, printFile, archiveFile(), false);
+        }
+        YoutubeDLRequest req = new YoutubeDLRequest(link);
         List<String> real = new ArrayList<>(args);
         if (!j.videoPassword.isEmpty()) {          // added here so it never shows up in the log
             real.add(real.size() - 1, "--video-password");
@@ -449,7 +526,7 @@ final class DownloadManager {
         List<String> shown = new ArrayList<>();
         shown.add("yt-dlp");
         shown.addAll(args);
-        shown.add(j.url);
+        shown.add(link);
         j.cmd = ArgsBuilder.join(shown);
         j.log("");
         j.log("$ " + j.cmd);
@@ -459,6 +536,7 @@ final class DownloadManager {
         boolean ok = false;
         String failMsg = null;
         try {
+            if (j.cancelReason != null) throw new YoutubeDL.CanceledException();
             YoutubeDL.getInstance().execute(req, j.id, true, (p, eta, line) -> {
                 onLine(j, line);
                 if (j.cancelReason != null) YoutubeDL.getInstance().destroyProcessById(j.id);
@@ -489,6 +567,14 @@ final class DownloadManager {
         boolean some = false;
         for (String line : readLines(printFile)) some |= new File(line).isFile();
         if (!ok && j.error.isEmpty()) j.error = firstLine(failMsg);
+        if (!ok && !some && ig != null && ig.file == null && ig.telling()) j.error = ig.error;
+        if (!ok && !some && !online && Problem.of(j.error, j.url, false).kind == Problem.Kind.NETWORK) {
+            j.log("Connection lost. Waiting to continue.");
+            j.error = "";
+            j.status = Job.St.QUEUED;          // keeps what was downloaded so far
+            finish(j);
+            return;
+        }
         if (!ok && !some) {
             j.status = Job.St.ERROR;
             j.log("ERROR: " + j.error);

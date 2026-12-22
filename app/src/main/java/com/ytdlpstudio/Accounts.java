@@ -100,6 +100,24 @@ final class Accounts {
         }
     }
 
+    /** Puts a saved login into the in-app browser too (for logins that came from a cookies.txt). */
+    static void toBrowser(Context c, Site s) {
+        try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(new java.io.FileInputStream(file(c, s)), StandardCharsets.UTF_8))) {
+            CookieManager cm = CookieManager.getInstance();
+            String l;
+            while ((l = r.readLine()) != null) {
+                if (l.startsWith("#HttpOnly_")) l = l.substring(10);
+                String[] f = l.split("\t", -1);
+                if (l.startsWith("#") || f.length != 7) continue;
+                String host = f[0].startsWith(".") ? f[0].substring(1) : f[0];
+                cm.setCookie("https://" + host + "/", f[5] + "=" + f[6] + "; Domain=" + host + "; Path=" + f[2] + "; Secure");
+            }
+            cm.flush();
+        } catch (Exception ignored) {
+            // no WebView, or an unreadable file: yt-dlp still gets the file itself
+        }
+    }
+
     /** Forgets the login both in our file and in the in-app browser. */
     static void signOut(Context c, Site s) {
         //noinspection ResultOfMethodCallIgnored

@@ -171,7 +171,8 @@ tap(r"^Sign in to Instagram$")
 check("sign-in page opens", find(r"instagram\.com", 30))
 time.sleep(12)
 shot("login_page")
-if find(r"didn't load", 2):          # Instagram refuses data-centre networks
+if find(r"didn't load|refused this connection|has a problem right now", 2):     # Instagram refuses data-centre networks
+    check("refusal is explained in the app", not find(r"ERR_|Webpage not available", 0))
     print("instagram login page refused this network", flush=True)
     tap(r"^Close$")
 else:
@@ -183,6 +184,26 @@ else:
     time.sleep(25)
     shot("after_retry")
     if find(r"Technical details", 2):
+        back()
+
+# ── a public Instagram post, no login: read through the built-in browser
+for u in ("https://www.instagram.com/p/aye83DjauH/", "https://www.instagram.com/reel/C6ZPYVgS7Ga/"):
+    launch()
+    share(u)
+    tap(r"^Video$")
+    code = u.split("/")[4]
+    got = None
+    for _ in range(45):
+        ns = [t for t, _, _ in nodes()]
+        if "Open" in ns or any(re.search("How to fix|Sign in$|Technical details", t) for t in ns if code) and not any(re.search("Starting|Reading", t) for t in ns):
+            got = [t for t in ns if re.search("Instagram|MP4|sign in|available|slow", t)]
+            break
+        time.sleep(2)
+    print("public instagram post", code, "->", got, flush=True)
+    shot("instagram_public_" + code)
+    if find(r"Technical details", 1):
+        tap(r"Technical details")
+        shot("instagram_details_" + code)
         back()
 
 # ── a complete sign-in on a public practice site (its demo account is printed on the page)
@@ -224,7 +245,7 @@ adb("shell", "input", "text", "https://www.w3schools.com/html/mov_bbb.mp4")
 time.sleep(1)
 shot("link_typed")
 check("download button", tap(r"^Download$", 5))
-check("download finishes", find(r"^Open$", 120))
+check("download finishes", find(r"^mov_bbb$", 60) and find(r"^MP4, best quality, 77", 120))
 time.sleep(2)
 shot("downloaded")
 check("item menu", tap(r"mov_bbb", 5))
@@ -283,7 +304,8 @@ tap(r"^2160p")
 tap(r"^Convert$")
 time.sleep(6)
 shot("converting_slow")
-check("stop converting", tap(r"^Stop$", 5) and find(r"^Convert$", 20))
+check("stop converting", tap(r"^Stop$", 5) and find(r"^Convert$", 15))
+shot("stopped")
 adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
 adb("shell", "settings", "put", "system", "user_rotation", "1")
 time.sleep(4)
@@ -295,6 +317,22 @@ adb("shell", "mkdir", "-p", "/sdcard/x")
 print("files:", adb("shell", "ls", "/sdcard/Download/yt-dlp\\ Studio/"))
 os.makedirs("out", exist_ok=True)
 print(adb("pull", "/sdcard/Download/yt-dlp Studio", "out"))
+
+# ── offline and back
+adb("shell", "svc", "wifi", "disable")
+adb("shell", "svc", "data", "disable")
+time.sleep(4)
+launch()
+check("offline banner", find(r"^You're offline", 15))
+share("https://www.w3schools.com/html/movie.mp4")
+tap(r"^Video$")
+check("download waits for a connection", find(r"^Waiting for a connection$", 15))
+shot("offline")
+adb("shell", "svc", "wifi", "enable")
+adb("shell", "svc", "data", "enable")
+check("continues by itself", find(r"^movie$", 90) and not find(r"^You're offline", 0))
+time.sleep(5)
+shot("online_again")
 
 # ── format and playlist pickers, and a download caught in the act
 share("https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8")
@@ -372,6 +410,33 @@ tap(r"City at night")
 tap(r"^What went wrong$")
 shot("problem_login")
 back()
+launch()
+swipe_up(.35, .85)
+check("missing file explained", tap_row(r"^Sunrise", r"^Open$") and find(r"isn't there any more", 8))
+shot("missing_file")
+back()
+adb("shell", "am", "crash", PKG)
+time.sleep(3)
+launch()
+check("recovers after a crash", find(r"closed unexpectedly", 12))
+shot("after_crash")
+back()
+adb("logcat", "-b", "crash", "-c")        # that one was on purpose
+adb("shell", "settings", "put", "system", "font_scale", "1.3")
+time.sleep(2)
+launch()
+shot("bigtext_home")
+tap(r"^Queue actions$")
+shot("bigtext_sheet")
+back()
+tap(r"^Options$")
+shot("bigtext_options")
+back()
+launch("EditorActivity", "--esal", "uris", "file:///sdcard/Download/yt-dlp\\ Studio/mov_bbb.mp4")
+time.sleep(8)
+shot("bigtext_editor")
+back()
+adb("shell", "settings", "put", "system", "font_scale", "1.0")
 # small, short phone
 adb("shell", "wm", "size", "720x1280")
 adb("shell", "wm", "density", "320")

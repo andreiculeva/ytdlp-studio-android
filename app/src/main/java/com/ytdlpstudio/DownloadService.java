@@ -114,7 +114,7 @@ public final class DownloadService extends Service {
         String first = "Preparing";
         for (Job j : list) {
             if (j.isActive()) {
-                if (active == 0) first = j.title;
+                if (active == 0) first = j.shown();
                 active++;
                 speed += j.speed;
                 pct += j.progress;
@@ -131,6 +131,9 @@ public final class DownloadService extends Service {
                     .setProgress(100, ep, ep == 0)
                     .build();
         }
+        if (active == 0 && queued > 0 && !DownloadManager.get(this).online)
+            return builder(this, CH_PROGRESS).setContentTitle("Waiting for a connection").setContentText(queued + (queued == 1 ? " download" : " downloads") + " will continue by themselves")
+                    .setOngoing(true).setOnlyAlertOnce(true).build();
         String title = active <= 1 ? first : active + " downloads running";
         String text = String.format(Locale.US, "%d%%%s%s", p,
                 speed > 0 ? ", " + Fmt.size(speed) + "/s" : "",

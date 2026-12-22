@@ -57,6 +57,12 @@ final class Problem {
         Site s = Site.of(url);
         String site = s == null ? "This website" : s.name;
 
+        if (e.startsWith("Instagram: checkpoint"))
+            return new Problem(Kind.LOGIN, "Instagram wants to check it's you",
+                    "Instagram paused this account until you confirm it's yours. Open the sign-in page, finish the check it shows, then try again.", true);
+        if (e.startsWith("Instagram: session expired"))
+            return new Problem(Kind.LOGIN, "Instagram signed you out",
+                    "Your saved login no longer works. This happens after a password change, or when Instagram ends the session. Sign in again to continue.", true);
         if (STORAGE.matcher(e).find())
             return new Problem(Kind.STORAGE, "Couldn't save the file",
                     "The phone may be full, or the chosen folder can't be written to any more. Free some space or pick another folder, then try again.", false);

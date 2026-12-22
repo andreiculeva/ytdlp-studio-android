@@ -44,7 +44,7 @@ public final class MainActivity extends Activity implements DownloadManager.List
 
     private DownloadManager mgr;
     private EditText urlBox;
-    private ImageView urlEnd, runAll;
+    private ImageView urlEnd, runAll, engineIcon;
     private TextView queueTitle, queueInfo, engineText;
     private View headLine, engineRow, engineSpin, queueHead, emptyView;
     private Segmented modes;
@@ -71,6 +71,7 @@ public final class MainActivity extends Activity implements DownloadManager.List
         accentShown = Ui.ACCENT;
         setContentView(buildUi());
         askPermissions();
+        lastCrash();
         handleIntent(getIntent());
     }
 
@@ -104,6 +105,45 @@ public final class MainActivity extends Activity implements DownloadManager.List
 
     private int dp(float v) {
         return Ui.dp(this, v);
+    }
+
+    private void lastCrash() {
+        java.io.File f = StudioApp.crashFile(this);
+        if (!f.isFile()) return;
+        String t;
+        try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
+            byte[] b = new byte[(int) Math.min(f.length(), 60_000)];
+            int n = in.read(b);
+            t = n > 0 ? new String(b, 0, n, java.nio.charset.StandardCharsets.UTF_8) : "";
+        } catch (java.io.IOException e) {
+            t = "";
+        }
+        Storage.deleteTree(f);
+        String text = t;
+        Sheet s = new Sheet(this).title("The app closed unexpectedly").message("Your downloads are safe, and unfinished ones can be resumed. If it keeps happening, copy the details so it can be fixed.");
+        s.button("Continue", 0, Btn.PRIMARY, null);
+        s.button("Copy details", R.drawable.ic_copy, Btn.TONAL, () -> Sheet.copy(this, text));
+        s.show();
+    }
+
+    /** Files can be moved or deleted outside the app. */
+    private boolean there(Job j) {
+        List<String[]> outs;
+        synchronized (j.outputs) {
+            outs = new ArrayList<>(j.outputs);
+        }
+        for (String[] o : outs) {
+            try (android.os.ParcelFileDescriptor fd = getContentResolver().openFileDescriptor(Uri.parse(o[1]), "r")) {
+                if (fd != null) return true;
+            } catch (Exception ignored) {
+                // try the next one
+            }
+        }
+        Sheet s = new Sheet(this).title("This file isn't there any more").message("It was moved or deleted outside the app.");
+        s.button("Download again", R.drawable.ic_download, Btn.PRIMARY, () -> mgr.retry(j));
+        s.button("Remove from the list", 0, Btn.TONAL, () -> removeWithUndo(Collections.singletonList(j)));
+        s.show();
+        return false;
     }
 
     private void say(String s) {
@@ -166,6 +206,9 @@ public final class MainActivity extends Activity implements DownloadManager.List
         sp.setIndeterminateTintList(ColorStateList.valueOf(Ui.ACCENT));
         engineSpin = sp;
         er.addView(sp, Ui.margins(Ui.lp(dp(18), dp(18)), this, 0, 0, 10, 0));
+        engineIcon = Ui.icon(this, R.drawable.ic_wifi_off, Ui.ACCENT, 20);
+        ((LinearLayout.LayoutParams) engineIcon.getLayoutParams()).setMarginEnd(dp(10));
+        er.addView(engineIcon);
         engineText = Ui.text(this, "", 14, Ui.MUTED, false);
         er.addView(engineText, Ui.lp(0, Ui.WRAP, 1));
         engineRow = er;
@@ -401,10 +444,15 @@ public final class MainActivity extends Activity implements DownloadManager.List
             else mgr.startAll();
         });
 
-        engineRow.setVisibility(mgr.engineReady ? View.GONE : View.VISIBLE);
+        boolean offline = mgr.engineReady && !mgr.online;
+        engineRow.setVisibility(mgr.engineReady && !offline ? View.GONE : View.VISIBLE);
         boolean bad = !mgr.engineError.isEmpty();
-        engineSpin.setVisibility(bad ? View.GONE : View.VISIBLE);
-        engineText.setText(bad ? mgr.engineError : "Getting ready. The first start takes a few seconds.");
+        engineSpin.setVisibility(bad || offline ? View.GONE : View.VISIBLE);
+        engineIcon.setVisibility(bad || offline ? View.VISIBLE : View.GONE);
+        Ui.setIcon(engineIcon, offline ? R.drawable.ic_wifi_off : R.drawable.ic_triangle_alert, offline ? Ui.ACCENT : Ui.RED);
+        engineRow.setOnClickListener(bad ? v -> mgr.retryEngine() : null);
+        engineRow.setClickable(bad);
+        engineText.setText(offline ? "You're offline. Downloads continue by themselves when you're back." : bad ? mgr.engineError : "Getting ready. The first start takes a few seconds.");
         engineText.setTextColor(bad ? Ui.RED : Ui.MUTED);
         promptLogin(list);
     }
@@ -664,6 +712,7 @@ public final class MainActivity extends Activity implements DownloadManager.List
             say("There's no saved file for this item");
             return;
         }
+        if (!there(j)) return;
         if (outs.size() == 1) {
             view(outs.get(0));
             return;
@@ -674,6 +723,7 @@ public final class MainActivity extends Activity implements DownloadManager.List
     }
 
     private void editOutputs(Job j) {
+        if (!there(j)) return;
         ArrayList<String> uris = new ArrayList<>();
         synchronized (j.outputs) {
             for (String[] o : j.outputs) uris.add(o[1]);
@@ -693,6 +743,7 @@ public final class MainActivity extends Activity implements DownloadManager.List
     }
 
     private void shareOutput(Job j) {
+        if (!there(j)) return;
         ArrayList<Uri> uris = new ArrayList<>();
         String mime = "*/*";
         synchronized (j.outputs) {
@@ -880,7 +931,7 @@ public final class MainActivity extends Activity implements DownloadManager.List
                 case ERROR: icon = R.drawable.ic_triangle_alert; col = Ui.RED; st = pr.title; break;
                 case PAUSED: icon = R.drawable.ic_pause; st = j.progress > 0 ? "Paused at " + Math.round(j.progress) + "%" : "Paused"; break;
                 case CANCELLED: icon = R.drawable.ic_x; st = "Cancelled"; break;
-                default: icon = R.drawable.ic_clock; st = "Waiting"; break;
+                default: icon = mgr.online ? R.drawable.ic_clock : R.drawable.ic_wifi_off; st = mgr.online ? "Waiting" : "Waiting for a connection"; break;
             }
             if (j.cancelReason != null && j.isActive()) st = "Stopping";
             status.setText(st);

@@ -1027,7 +1027,7 @@ public final class EditorActivity extends Activity {
                 });
             } catch (Exception e) {
                 main.post(() -> {
-                    it.state = "Can't read: " + e.getMessage();
+                    it.state = String.valueOf(e.getMessage()).contains("ENOSPC") ? "The phone is full. Free some space and add it again." : "Can't be opened. It may have been moved or deleted.";
                     it.failed = true;
                     bindRow(it);
                     if (it == current) {
@@ -1149,6 +1149,8 @@ public final class EditorActivity extends Activity {
         blank.setVisibility(any ? View.GONE : View.VISIBLE);
         go.setVisibility(any ? View.VISIBLE : View.GONE);
         go.setText(running ? "Stop" : ready > 1 ? "Convert " + ready : "Convert").setStyle(running ? Btn.TONAL : Btn.PRIMARY);
+        if (running && stopRequested) go.setText("Stopping");
+        go.setEnabled(!(running && stopRequested));
         go.setIcon(running ? R.drawable.ic_x : 0);
         Item c = converting;
         convertBox.setVisibility(running ? View.VISIBLE : View.GONE);
@@ -1222,6 +1224,7 @@ public final class EditorActivity extends Activity {
                 it.pct = 0;
                 it.problem = false;
                 showConvertArt(it, snap);
+                if (stopRequested) break;
                 main.post(() -> {
                     it.state = "Converting";
                     bindRow(it);
@@ -1322,8 +1325,14 @@ public final class EditorActivity extends Activity {
 
     private void stopConverting() {
         stopRequested = true;
-        Item c = converting;
-        if (c != null) EditEngine.cancel(c);
+        go.setText("Stopping").setEnabled(false);
+        new Thread(() -> {                     // keeps asking, in case FFmpeg was only just starting
+            for (int i = 0; i < 100 && running; i++) {
+                Item c = converting;
+                if (c != null) EditEngine.cancel(c);
+                android.os.SystemClock.sleep(100);
+            }
+        }).start();
     }
 
     private void open(Item it) {

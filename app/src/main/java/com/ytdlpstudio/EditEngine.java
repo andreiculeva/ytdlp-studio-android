@@ -722,6 +722,8 @@ final class EditEngine {
 
     static void cancel(Object tag) {
         Process p = RUNNING.get(tag);
-        if (p != null) p.destroy();
+        if (p == null) return;
+        if (android.os.Build.VERSION.SDK_INT >= 26) p.destroyForcibly();      // a polite stop would first finish the frames in progress
+        else p.destroy();
     }
 }

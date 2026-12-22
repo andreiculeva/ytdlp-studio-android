@@ -11,12 +11,17 @@ import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.View;
 import android.webkit.CookieManager;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.SslErrorHandler;
+import android.net.http.SslError;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -37,7 +42,9 @@ public final class LoginActivity extends Activity {
     private ImageView lock, desktop;
     private Btn done;
     private String mobileUa;
-    private boolean desktopMode, googleWarned, importOnly, pageFailed;
+    private boolean desktopMode, googleWarned, importOnly, pageFailed, checking, finished, hadLogin;
+    private FrameLayout stage;
+    private View trouble;
 
     static Intent intent(Context c, Site s, boolean importFile) {
         return new Intent(c, LoginActivity.class).putExtra(EXTRA_SITE, s.key).putExtra(EXTRA_URL, s.loginUrl).putExtra(EXTRA_IMPORT, importFile);
@@ -72,6 +79,7 @@ public final class LoginActivity extends Activity {
             s.onCancel(this::finish).show();
             return;
         }
+        hadLogin = Boolean.TRUE.equals(Accounts.webViewSignedIn(site));
         web.loadUrl(site.loginUrl);
     }
 
@@ -151,14 +159,35 @@ public final class LoginActivity extends Activity {
             @Override
             public void onPageStarted(WebView v, String url, Bitmap icon) {
                 pageFailed = false;
+                hideTrouble();
                 showHost(url);
             }
 
             @Override
             public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
-                if (!r.isForMainFrame()) return;
-                pageFailed = true;
-                refresh();
+                if (!r.isForMainFrame() || pageFailed) return;
+                String d = String.valueOf(e.getDescription());
+                if (d.contains("ERR_HTTP_RESPONSE_CODE_FAILURE")) trouble(429);
+                else if (e.getErrorCode() == ERROR_UNSUPPORTED_SCHEME) return;
+                else trouble(0);
+            }
+
+            @Override
+            public void onReceivedHttpError(WebView v, WebResourceRequest r, WebResourceResponse e) {
+                // plenty of sites answer 4xx and still show a usable page, so only step in when it's clearly a refusal
+                if (r.isForMainFrame() && (e.getStatusCode() == 429 || e.getStatusCode() >= 500)) trouble(e.getStatusCode());
+            }
+
+            @Override
+            public void onReceivedSslError(WebView v, SslErrorHandler h, SslError e) {
+                h.cancel();
+                if (e.getUrl() != null && e.getUrl().equals(v.getUrl())) trouble(-1);
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) {
+                recreate();              // Android closed the page to free memory: open it again instead of closing the app
+                return true;
             }
 
             @Override
@@ -176,7 +205,9 @@ public final class LoginActivity extends Activity {
                 refresh();
             }
         });
-        root.addView(web, Ui.lp(Ui.MATCH, 0, 1));
+        stage = new FrameLayout(this);
+        stage.addView(web, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+        root.addView(stage, Ui.lp(Ui.MATCH, 0, 1));
 
         LinearLayout bottom = Ui.column(this);
         bottom.setBackgroundColor(Ui.SURFACE);
@@ -189,7 +220,7 @@ public final class LoginActivity extends Activity {
         file.setOnClickListener(v -> explainImport());
         done = new Btn(this, "I'm signed in", 0, Btn.PRIMARY);
         done.setOnClickListener(v -> {
-            if (pageFailed) web.reload();
+            if (pageFailed) web.loadUrl(site.loginUrl);
             else save(false);
         });
         acts.addView(file, Ui.margins(Ui.lp(Ui.WRAP, dp(48)), this, 0, 0, 10, 0));
@@ -207,18 +238,109 @@ public final class LoginActivity extends Activity {
         Ui.setIcon(lock, safe ? R.drawable.ic_lock : R.drawable.ic_lock_open, safe ? Ui.GREEN : Ui.RED);
     }
 
+    // ───────────────────────────────────────────── when the page doesn't load
+    private void trouble(int status) {
+        pageFailed = true;
+        hideTrouble();
+        boolean refused = status == 429 || status == 403;
+        String title = refused ? site.name + " refused this connection" : status >= 500 ? site.name + " has a problem right now"
+                : status == -1 ? "This connection isn't safe" : "The sign-in page didn't load";
+        String body = refused ? "It does this to busy or shared networks. Switch between Wi-Fi and mobile data, turn off any VPN, then try again."
+                : status >= 500 ? "The website itself reported an error. Try again in a few minutes."
+                : status == -1 ? "The website's certificate couldn't be checked, so nothing was opened. Check the date on your phone, or try another network."
+                : "Check your internet connection, then try again.";
+        LinearLayout l = Ui.empty(this, refused || status == -1 ? R.drawable.ic_ban : status >= 500 ? R.drawable.ic_triangle_alert : R.drawable.ic_wifi_off, title, body);
+        l.setBackgroundColor(Ui.BG);
+        l.setClickable(true);
+        trouble = l;
+        stage.addView(l, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+        refresh();
+    }
+
+    private void hideTrouble() {
+        if (trouble != null) stage.removeView(trouble);
+        trouble = null;
+    }
+
+    // ───────────────────────────────────────────── finishing by itself
+    /** Saves as soon as the site has really let the person in, so there's nothing left to press. */
+    private void autoFinish() {
+        String u = web.getUrl();
+        if (finished || checking || u == null) return;
+        String path = Uri.parse(u).getPath() == null ? "" : Uri.parse(u).getPath();
+        boolean here = false;
+        for (String d : site.domains) here |= Site.within(Site.host(u), d);
+        if (site.key.equals("instagram.com")) {
+            if (here && !path.matches("/(challenge|checkpoint|auth_platform|accounts/(login/two|suspended)).*")) verifyInstagram();
+        } else if (!hadLogin && here && !path.matches("(?i).*(login|log_in|signin|challenge|checkpoint|two|verif|flow).*") && web.getProgress() == 100) {
+            save(true);
+        }
+    }
+
+    /** Asks Instagram, from its own page, who is signed in. An old cookie alone proves nothing. */
+    private void verifyInstagram() {
+        checking = true;
+        web.evaluateJavascript("(function(){var s=window.__who;if(s)return s.v;s=window.__who={v:''};"
+                + "fetch('/api/v1/accounts/edit/web_form_data/',{credentials:'include',headers:{'X-IG-App-ID':'936619743392459','X-Requested-With':'XMLHttpRequest'}})"
+                + ".then(function(r){return r.text().then(function(t){var n='';try{n=JSON.parse(t).form_data.username}catch(e){}"
+                + "s.v=n?'ok '+n:(r.status==429||r.status>=500)?'busy':'no'})}).catch(function(){s.v='busy'});return ''})()", v -> {
+            if (web == null || finished) return;
+            checking = false;
+            String a = v == null ? "" : v.replace("\"", "");
+            if (a.startsWith("ok ")) {
+                String who = a.substring(3).replaceAll("[^A-Za-z0-9._]", "");
+                hint.setText("Signed in as " + who);
+                if (!hadLogin) {
+                    save(true);
+                    return;
+                }
+                checking = true;                         // opened on purpose while signed in: maybe to change account
+                Sheet s = new Sheet(this).title("You're signed in as " + who).message("Use this account, or switch if another one can see what you want to download.");
+                s.button("Use " + who, 0, Btn.PRIMARY, () -> save(true));
+                s.button("Switch account", 0, Btn.TONAL, () -> {
+                    hadLogin = checking = false;
+                    Accounts.signOut(this, site);
+                    web.loadUrl(site.loginUrl);
+                });
+                s.onCancel(this::finish).show();
+            } else if (a.isEmpty()) {
+                checking = true;
+                web.postDelayed(() -> {
+                    checking = false;
+                    if (web != null && !finished) refresh();
+                }, 700);
+            } else if (a.equals("no") && hadLogin) {         // left over from a login Instagram has ended: start clean
+                hadLogin = false;
+                Accounts.signOut(this, site);
+                web.loadUrl(site.loginUrl);
+            } else if (a.equals("no")) {
+                hint.setText("Instagram hasn't finished signing you in. Complete any step it shows above. If the page looks done, tap Save login.");
+                hint.setTextColor(Ui.MUTED);
+                checking = true;
+                web.postDelayed(() -> {
+                    checking = false;
+                    if (web != null && !finished) web.evaluateJavascript("window.__who=null", x -> refresh());
+                }, 3000);
+            }
+        });
+    }
+
     private void refresh() {
+        if (finished) return;
         if (pageFailed) {
-            hint.setText(site.name + "'s sign-in page didn't load. Check your connection, or switch between Wi-Fi and mobile data, then reload.");
-            hint.setTextColor(Ui.ACCENT);
-            done.setText("Reload");
+            hint.setText("You can also use a cookies.txt file from a computer.");
+            hint.setTextColor(Ui.MUTED);
+            done.setText("Try again");
             return;
         }
         Boolean in = Accounts.webViewSignedIn(site);
         if (Boolean.TRUE.equals(in)) {
-            hint.setText("You're signed in. Tap Save login to use it for downloads.");
-            hint.setTextColor(Ui.GREEN);
+            if (!checking) {
+                hint.setText(site.key.equals("instagram.com") ? "Checking your login with Instagram" : "You're signed in. Tap Save login to use it for downloads.");
+                hint.setTextColor(Ui.GREEN);
+            }
             done.setText("Save login");
+            autoFinish();
         } else {
             hint.setText("Sign in on the page above, with your username and password. The app never saves your password. "
                     + "Sites can limit accounts used for downloading, so consider a second account.");
@@ -269,6 +391,7 @@ public final class LoginActivity extends Activity {
     }
 
     private void succeed() {
+        finished = true;
         setResult(RESULT_OK, new Intent().putExtra(EXTRA_SITE, site.key));
         finish();
     }
@@ -308,6 +431,7 @@ public final class LoginActivity extends Activity {
         String err;
         try {
             if (Accounts.importFile(this, site, u)) {
+                Accounts.toBrowser(this, site);
                 succeed();
                 return;
             }
@@ -330,8 +454,10 @@ public final class LoginActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (web != null) {
-            ((LinearLayout) web.getParent()).removeView(web);
-            web.destroy();
+            WebView w = web;
+            web = null;
+            stage.removeView(w);
+            w.destroy();
         }
         super.onDestroy();
     }
