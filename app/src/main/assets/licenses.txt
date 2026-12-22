@@ -48,3 +48,7 @@ SOFTWARE.
 Typeface: Instrument Sans
 Copyright 2022 The Instrument Sans Project Authors (https://github.com/Instrument/instrument-sans)
 Licensed under the SIL Open Font License, Version 1.1: https://openfontlicense.org
+
+Title fonts
+Anton, Bebas Neue, Abril Fatface, Playfair Display, Pacifico, Caveat, Lobster, Space Mono and Press Start 2P: Copyright their project authors, SIL Open Font License 1.1 (https://openfontlicense.org)
+Permanent Marker: Copyright Font Diner, Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0)

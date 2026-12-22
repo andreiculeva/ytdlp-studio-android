@@ -244,7 +244,7 @@ final class CropDialog {
     }
 
     /** A choice drawn as the shape it gives. */
-    private static final class Shape extends LinearLayout {
+    static final class Shape extends LinearLayout {
         private final TextView label;
         private final View pic;
         private boolean on;

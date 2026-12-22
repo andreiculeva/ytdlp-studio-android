@@ -79,6 +79,17 @@ final class Ui {
         return g;
     }
 
+    static GradientDrawable round(Context c, int color, float r, int stroke, float width) {
+        GradientDrawable g = round(c, color, r);
+        g.setStroke(dp(c, width), stroke);
+        return g;
+    }
+
+    /** Tablets and unfolded phones: enough room to show things side by side. */
+    static boolean large(Context c) {
+        return c.getResources().getConfiguration().screenWidthDp >= 600;
+    }
+
     static Drawable ripple(Context c, int color, float r) {
         return new RippleDrawable(ColorStateList.valueOf(0x2EFFFFFF), color == 0 ? null : round(c, color, r), round(c, 0xFFFFFFFF, r));
     }

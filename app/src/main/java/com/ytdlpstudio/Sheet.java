@@ -38,9 +38,12 @@ final class Sheet {
     private final ScrollView scroll;
     private Runnable onCancel;
     private boolean closing;
+    /** Large screens show a card in the middle instead of a panel at the bottom. */
+    private final boolean card;
 
     Sheet(Activity a) {
         this.a = a;
+        card = Ui.large(a);
         dlg = new Dialog(a, R.style.Studio_Sheet) {
             @Override
             public void onBackPressed() {
@@ -53,7 +56,7 @@ final class Sheet {
         panel = new LinearLayout(a) {
             @Override
             protected void onMeasure(int w, int h) {
-                int max = (int) (MeasureSpec.getSize(h) * .9f);
+                int max = (int) (MeasureSpec.getSize(h) * (card ? .8f : .9f));
                 super.onMeasure(w, MeasureSpec.makeMeasureSpec(max, MeasureSpec.AT_MOST));
             }
         };
@@ -61,7 +64,7 @@ final class Sheet {
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Ui.SURFACE);
         float r = dp(22);
-        bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+        bg.setCornerRadii(card ? new float[]{r, r, r, r, r, r, r, r} : new float[]{r, r, r, r, 0, 0, 0, 0});
         panel.setBackground(bg);
         panel.setClickable(true);
 
@@ -84,11 +87,12 @@ final class Sheet {
         foot.setPadding(dp(20), 0, dp(20), dp(14));
         foot.setVisibility(View.GONE);
         panel.addView(foot);
-        FrameLayout.LayoutParams pp = new FrameLayout.LayoutParams(Math.min(a.getResources().getDisplayMetrics().widthPixels, dp(560)), Ui.WRAP, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        FrameLayout.LayoutParams pp = new FrameLayout.LayoutParams(Math.min(a.getResources().getDisplayMetrics().widthPixels, dp(560)), Ui.WRAP, card ? Gravity.CENTER : Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         root.addView(panel, pp);
         root.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
         root.setOnApplyWindowInsetsListener((v, in) -> {
-            panel.setPadding(0, 0, 0, in.getSystemWindowInsetBottom());     // gesture bar, or the keyboard when it's up
+            if (card) root.setPadding(0, in.getSystemWindowInsetTop(), 0, in.getSystemWindowInsetBottom());
+            else panel.setPadding(0, 0, 0, in.getSystemWindowInsetBottom());     // gesture bar, or the keyboard when it's up
             return in;
         });
         dlg.setContentView(root);
@@ -202,6 +206,13 @@ final class Sheet {
             public boolean onPreDraw() {
                 panel.getViewTreeObserver().removeOnPreDrawListener(this);
                 panel.setVisibility(View.VISIBLE);
+                if (card) {
+                    panel.setAlpha(0);
+                    panel.setScaleX(.94f);
+                    panel.setScaleY(.94f);
+                    panel.animate().alpha(1).scaleX(1).scaleY(1).setDuration(200).setInterpolator(new DecelerateInterpolator(2f)).setUpdateListener(x -> scrim.setAlpha((int) (0xB3 * panel.getAlpha()))).start();
+                    return true;
+                }
                 panel.setTranslationY(panel.getHeight());
                 panel.animate().translationY(0).setDuration(300).setInterpolator(new DecelerateInterpolator(2.2f))
                         .setUpdateListener(x -> dim()).start();
@@ -227,8 +238,12 @@ final class Sheet {
     void close(Runnable then) {
         if (closing) return;
         closing = true;
-        panel.animate().translationY(panel.getHeight()).setDuration(180).setInterpolator(new AccelerateInterpolator())
-                .setUpdateListener(x -> dim()).withEndAction(() -> {
+        if (card) panel.animate().alpha(0);
+        panel.animate().translationY(card ? panel.getTranslationY() : panel.getHeight()).setDuration(card ? 130 : 180).setInterpolator(new AccelerateInterpolator())
+                .setUpdateListener(x -> {
+                    if (card) scrim.setAlpha((int) (0xB3 * panel.getAlpha()));
+                    else dim();
+                }).withEndAction(() -> {
                     try {
                         dlg.dismiss();
                     } catch (IllegalArgumentException ignored) {
@@ -306,8 +321,12 @@ final class Sheet {
             return true;
         });
         s.show();
+        s.keyboard(e);
+    }
+
+    void keyboard(EditText e) {
         e.requestFocus();
-        s.dlg.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        dlg.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
     }
 
     static final int TEXT = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES;

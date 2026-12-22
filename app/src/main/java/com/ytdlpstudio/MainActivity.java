@@ -1,7 +1,6 @@
 package com.ytdlpstudio;
 
 import android.Manifest;
-import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -39,7 +38,7 @@ import java.util.Locale;
 import java.util.Set;
 
 /** Home: paste a link, choose what you want, watch it arrive. */
-public final class MainActivity extends Activity implements DownloadManager.Listener {
+public final class MainActivity extends OptionsHost implements DownloadManager.Listener {
     private static final int REQ_TREE = 11, REQ_LOGIN = 12;
 
     private DownloadManager mgr;
@@ -69,10 +68,25 @@ public final class MainActivity extends Activity implements DownloadManager.List
         super.onCreate(b);
         mgr = DownloadManager.get(this);
         accentShown = Ui.ACCENT;
+        openAtStart = b == null ? "" : b.getString("open", "");
         setContentView(buildUi());
         askPermissions();
         lastCrash();
         handleIntent(getIntent());
+    }
+
+    private String openAtStart = "";
+    private boolean panes;
+
+    @Override
+    protected void onSaveInstanceState(Bundle b) {
+        super.onSaveInstanceState(b);
+        b.putString("open", openOptions());
+    }
+
+    @Override
+    void optionsChanged() {
+        if (panes) syncControls();
     }
 
     @Override
@@ -158,12 +172,13 @@ public final class MainActivity extends Activity implements DownloadManager.List
         LinearLayout bar = Ui.row(this);
         bar.setPadding(dp(20), dp(6), dp(8), dp(6));
         bar.addView(Ui.text(this, "Downloads", 27, Ui.FG, true), Ui.lp(0, Ui.WRAP, 1));
-        View edit = Ui.iconButton(this, R.drawable.ic_scissors, "Edit and convert files");
-        edit.setOnClickListener(v -> startActivity(new Intent(this, EditorActivity.class)));
+        View edit = Ui.iconButton(this, R.drawable.ic_scissors, "Edit videos and convert files");
+        edit.setOnClickListener(v -> startActivity(new Intent(this, ProjectsActivity.class)));
         bar.addView(edit);
         View opts = Ui.iconButton(this, R.drawable.ic_sliders_horizontal, "Options");
         opts.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
-        bar.addView(opts);
+        panes = Ui.large(this);
+        if (!panes) bar.addView(opts);
         root.addView(bar);
         headLine = Ui.line(this);
         headLine.setAlpha(0);
@@ -175,7 +190,12 @@ public final class MainActivity extends Activity implements DownloadManager.List
         list.setClipToPadding(false);
         list.setPadding(0, 0, 0, dp(28));
         list.setVerticalScrollBarEnabled(false);
-        list.addHeaderView(buildTop(), null, false);
+        boolean three = getResources().getConfiguration().screenWidthDp >= 1000;
+        View controls = buildControls();
+        LinearLayout head = Ui.column(this);
+        if (!three) head.addView(controls);
+        head.addView(buildQueueHead());
+        list.addHeaderView(head, null, false);
         emptyView = Ui.empty(this, R.drawable.ic_download, "Nothing downloaded yet",
                 "Paste a link above, or tap Share in YouTube, Instagram or your browser and pick yt-dlp Studio.");
         list.addFooterView(emptyView, null, false);
@@ -192,11 +212,26 @@ public final class MainActivity extends Activity implements DownloadManager.List
                 headLine.setAlpha(first > 0 || (c != null && c.getTop() < 0) ? 1 : 0);
             }
         });
-        root.addView(list, Ui.lp(Ui.MATCH, 0, 1));
+        if (!panes) {
+            root.addView(list, Ui.lp(Ui.MATCH, 0, 1));
+            return root;
+        }
+        // Large screens: queue and options side by side; with even more room the link box gets its own column
+        LinearLayout cols = Ui.row(this);
+        cols.setGravity(Gravity.FILL_VERTICAL);
+        if (three) {
+            android.widget.ScrollView cs = new android.widget.ScrollView(this);
+            cs.setVerticalScrollBarEnabled(false);
+            cs.addView(controls);
+            cols.addView(cs, Ui.lp(dp(380), Ui.MATCH));
+        }
+        cols.addView(list, Ui.lp(0, Ui.MATCH, 1.2f));
+        cols.addView(optionsPage(openAtStart), Ui.lp(0, Ui.MATCH, 1));
+        root.addView(cols, Ui.lp(Ui.MATCH, 0, 1));
         return root;
     }
 
-    private View buildTop() {
+    private View buildControls() {
         LinearLayout top = Ui.column(this);
         top.setPadding(dp(20), dp(8), dp(20), 0);
 
@@ -248,6 +283,7 @@ public final class MainActivity extends Activity implements DownloadManager.List
             mgr.opts.mode = MODES[i];
             mgr.saveOpts();
             syncControls();
+            if (panes) syncOptions();
         });
         top.addView(modes, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 10, 0, 0));
 
@@ -267,10 +303,12 @@ public final class MainActivity extends Activity implements DownloadManager.List
         pick.setOnClickListener(v -> inspect());
         acts.addView(pick, Ui.margins(Ui.lp(Ui.WRAP, dp(52)), this, 10, 0, 0, 0));
         top.addView(acts, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 12, 0, 0));
+        return top;
+    }
 
-        // queue header
+    private View buildQueueHead() {
         LinearLayout qh = Ui.row(this);
-        qh.setPadding(0, dp(26), 0, dp(4));
+        qh.setPadding(dp(20), dp(getResources().getConfiguration().screenWidthDp >= 1000 ? 6 : 24), dp(20), dp(4));
         LinearLayout qt = Ui.column(this);
         queueTitle = Ui.text(this, "Queue", 18, Ui.FG, true);
         qt.addView(queueTitle);
@@ -290,8 +328,9 @@ public final class MainActivity extends Activity implements DownloadManager.List
         mp.setMarginEnd(-dp(12));
         qh.addView(more, mp);
         queueHead = qh;
-        top.addView(qh);
-        return top;
+        LinearLayout box = Ui.column(this);
+        box.addView(qh);
+        return box;
     }
 
     private void hideKeyboard() {
@@ -323,10 +362,15 @@ public final class MainActivity extends Activity implements DownloadManager.List
         go.setIcon(s.isEmpty() ? R.drawable.ic_clipboard_paste : R.drawable.ic_download);
     }
 
+    private void options(String group) {
+        if (panes) showOptions(group);
+        else startActivity(new Intent(this, SettingsActivity.class).putExtra(SettingsActivity.EXTRA_GROUP, group));
+    }
+
     private void pickQuality() {
         Opts o = mgr.opts;
         if (o.mode.equals("custom")) {
-            startActivity(new Intent(this, SettingsActivity.class).putExtra(SettingsActivity.EXTRA_GROUP, "video"));
+            options("video");
             return;
         }
         boolean audio = o.mode.equals("audio");
@@ -337,6 +381,7 @@ public final class MainActivity extends Activity implements DownloadManager.List
                     else o.quality = v[i];
                     mgr.saveOpts();
                     syncControls();
+                    if (panes) syncOptions();
                 });
     }
 
@@ -346,6 +391,7 @@ public final class MainActivity extends Activity implements DownloadManager.List
         if (!mgr.destUri.isEmpty()) s.item(R.drawable.ic_undo_2, "Use the default folder", "Download/" + Storage.DEFAULT_SUBDIR, () -> {
             mgr.setDest("");
             syncControls();
+            if (panes) syncOptions();
         });
         s.show();
     }
@@ -356,6 +402,7 @@ public final class MainActivity extends Activity implements DownloadManager.List
         Sheet.choose(this, "Downloads at the same time", n, null, mgr.maxParallel - 1, i -> {
             mgr.setMaxParallel(i + 1);
             syncControls();
+            if (panes) syncOptions();
         });
     }
 
@@ -547,7 +594,7 @@ public final class MainActivity extends Activity implements DownloadManager.List
 
         @Override
         public void options(String group) {
-            startActivity(new Intent(MainActivity.this, SettingsActivity.class).putExtra(SettingsActivity.EXTRA_GROUP, group));
+            MainActivity.this.options(group);
         }
 
         @Override
@@ -693,6 +740,7 @@ public final class MainActivity extends Activity implements DownloadManager.List
             }
             mgr.setDest(uri.toString());
             syncControls();
+            if (panes) syncOptions();
             say("Saving to " + Storage.label(uri.toString()));
         }
     }
@@ -724,6 +772,16 @@ public final class MainActivity extends Activity implements DownloadManager.List
         String[] names = new String[outs.size()];
         for (int i = 0; i < names.length; i++) names[i] = outs.get(i)[0];
         Sheet.choose(this, "Open a file", names, null, -1, i -> view(outs.get(i)));
+    }
+
+    private void studio(Job j) {
+        if (!there(j)) return;
+        ArrayList<String> uris = new ArrayList<>();
+        synchronized (j.outputs) {
+            for (String[] o : j.outputs) if (o.length > 2 && o[2].startsWith("video")) uris.add(o[1]);
+        }
+        if (uris.isEmpty()) editOutputs(j);              // songs go to the converter
+        else startActivity(new Intent(this, StudioActivity.class).putStringArrayListExtra(StudioActivity.EXTRA_URIS, uris));
     }
 
     private void editOutputs(Job j) {
@@ -789,7 +847,8 @@ public final class MainActivity extends Activity implements DownloadManager.List
         if (files) {
             s.item(R.drawable.ic_square_play, "Open", null, () -> openOutput(j));
             s.item(R.drawable.ic_share_2, "Share", null, () -> shareOutput(j));
-            s.item(R.drawable.ic_scissors, "Crop, trim or convert", null, () -> editOutputs(j));
+            s.item(R.drawable.ic_scissors, "Edit video", "Cut, combine, add text and music", () -> studio(j));
+            s.item(R.drawable.ic_refresh_cw, "Convert or tag", "To MP3, MP4, GIF and more", () -> editOutputs(j));
             s.divider();
         }
         if (j.status == Job.St.ERROR || (j.status == Job.St.PARTIAL && !j.error.isEmpty()))

@@ -607,10 +607,10 @@ public final class EditorActivity extends Activity {
                         new String[]{"Original", "2160", "1920", "1440", "1350", "1080", "720", "480", "360", "240"}, () -> o.vHeight, v -> o.vHeight = v);
                 f.select("Frame rate", new String[]{"Original", "60 fps", "50 fps", "30 fps", "25 fps", "24 fps", "15 fps"}, new String[]{"Original", "60", "50", "30", "25", "24", "15"}, () -> o.vFps, v -> o.vFps = v);
                 f.slider("Compression", 0, 51, 1, "", 23, true, () -> o.crf, v -> o.crf = v);
-                f.select("Encoding speed", java.util.Arrays.copyOf(SettingsActivity.SPEED_L, 7), java.util.Arrays.copyOf(SettingsActivity.SPEED_V, 7), () -> o.preset, v -> o.preset = v);
+                f.select("Encoding speed", java.util.Arrays.copyOf(OptionsHost.SPEED_L, 7), java.util.Arrays.copyOf(OptionsHost.SPEED_V, 7), () -> o.preset, v -> o.preset = v);
             }
             if (!lossless) f.select("Audio quality", RATES_L, RATES_V, () -> o.aBitrate, v -> o.aBitrate = v);
-            f.select("Sample rate", SettingsActivity.RATE_L, SettingsActivity.RATE_V, () -> o.aRate, v -> o.aRate = v);
+            f.select("Sample rate", OptionsHost.RATE_L, OptionsHost.RATE_V, () -> o.aRate, v -> o.aRate = v);
             f.select("Channels", new String[]{"Original", "Stereo", "Mono"}, null, () -> o.aChannels, v -> o.aChannels = v);
             if (!audio) f.note("Lower compression looks better and makes a bigger file. When nothing changes the picture, the video is copied as it is.");
         }

@@ -720,6 +720,12 @@ final class EditEngine {
                 "-vf", "scale=-2:" + height, "-f", "image2pipe", "-vcodec", "png", "-"));
     }
 
+    /** Keeps the background service alive while something else in the editor works. */
+    static void hold(boolean on) {
+        if (on) BUSY.incrementAndGet();
+        else BUSY.decrementAndGet();
+    }
+
     static void cancel(Object tag) {
         Process p = RUNNING.get(tag);
         if (p == null) return;
