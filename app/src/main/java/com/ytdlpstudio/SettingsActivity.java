@@ -387,7 +387,7 @@ public final class SettingsActivity extends Activity {
             cell.addView(dot, Ui.lp(dp(44), dp(44)));
             TextView t = Ui.text(this, Ui.ACCENT_NAMES[i], 13, i == sel ? Ui.FG : Ui.MUTED, i == sel);
             t.setPadding(0, dp(7), 0, 0);
-            cell.addView(t);
+            cell.addView(t, Ui.lp(Ui.WRAP, Ui.WRAP));
             cell.setSelected(i == sel);
             Ui.press(cell);
             cell.setOnClickListener(v -> {

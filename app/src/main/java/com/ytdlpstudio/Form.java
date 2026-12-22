@@ -144,12 +144,12 @@ final class Form {
         head.setMinimumHeight(dp(32));
         head.addView(Ui.text(a, label, 15, Ui.FG, false), Ui.lp(0, Ui.WRAP, 1));
         TextView val = Ui.text(a, "", 14.5f, Ui.FG, true);
-        head.addView(val);
         ImageView reset = Ui.iconButton(a, R.drawable.ic_undo_2, "Reset " + label.toLowerCase(java.util.Locale.ROOT));
         int p = dp(7);
         reset.setPadding(p, p, p, p);
         Ui.setIcon(reset, R.drawable.ic_undo_2, Ui.MUTED);
-        head.addView(reset, Ui.margins(Ui.lp(dp(32), dp(32)), a, 6, 0, 0, 0));
+        head.addView(reset, Ui.margins(Ui.lp(dp(32), dp(32)), a, 0, 0, 4, 0));
+        head.addView(val, Ui.margins(Ui.lp(Ui.WRAP, Ui.WRAP), a, 0, 0, 12, 0));
         box.addView(head);
         SeekBar sb = Ui.seek(a);
         sb.setMax((int) Math.round((max - min) / step));

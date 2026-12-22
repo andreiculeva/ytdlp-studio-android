@@ -122,7 +122,7 @@ final class ThumbView extends View {
     @Override
     protected void onDraw(Canvas c) {
         float w = getWidth(), h = getHeight(), x = w * Math.max(0, Math.min(1, shown));
-        c.drawColor(art != null ? Ui.BLACK : Ui.SURFACE);
+        c.drawColor(art != null ? Ui.BLACK : Ui.RAISED);
         if (art != null) {
             float s = Math.max(w / art.getWidth(), h / art.getHeight());
             int sw = Math.round(w / s), sh = Math.round(h / s);

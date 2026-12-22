@@ -108,7 +108,7 @@ final class Sheet {
     }
 
     Sheet header(View v) {
-        head.addView(v, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), a, 20, 0, 20, 10));
+        head.addView(v, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), a, 20, 2, 20, 16));
         return this;
     }
 

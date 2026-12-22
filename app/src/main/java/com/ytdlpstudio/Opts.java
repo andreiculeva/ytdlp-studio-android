@@ -105,24 +105,24 @@ public final class Opts implements Cloneable {
         return o;
     }
 
-    /** Short human summary, e.g. "MP4 1080p" or "MP3 320k". */
+    /** Short human summary, e.g. "MP4, 1080p" or "MP3, 320 kbps". */
     public String summary() {
         StringBuilder sb = new StringBuilder();
         switch (mode) {
             case "audio": {
                 String af = audioFormat.toUpperCase();
-                if (af.equals("BEST")) sb.append("AUDIO");
+                if (af.equals("BEST")) sb.append("Original audio");
                 else {
                     sb.append(af);
                     if (af.equals("FLAC") || af.equals("ALAC") || af.equals("WAV")) sb.append(" lossless");
-                    else sb.append(" ").append(audioQuality.equals("0") ? "VBR" : audioQuality.equals("7") ? "small" : audioQuality.replace("K", "k"));
+                    else sb.append(", ").append(audioQuality.equals("0") ? "best quality" : audioQuality.equals("7") ? "small file" : audioQuality.replace("K", " kbps"));
                 }
                 break;
             }
             case "video":
             case "videoonly": {
-                String c = container.equals("Auto") ? (mode.equals("video") ? merge.toUpperCase() : "VIDEO") : container.toUpperCase();
-                sb.append(c).append(" ").append(quality);
+                String c = container.equals("Auto") ? (mode.equals("video") ? merge.toUpperCase() : "Video") : container.toUpperCase();
+                sb.append(c).append(", ").append(quality.equals("Best") ? "best quality" : quality);
                 if (mode.equals("videoonly")) sb.append(", no sound");
                 if (!container.equals("Auto") && (recode || container.equals("gif")))
                     sb.append(", ").append(reVcodec.replace("lib", ""));

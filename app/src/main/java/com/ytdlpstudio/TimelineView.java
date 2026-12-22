@@ -29,6 +29,7 @@ final class TimelineView extends View {
     boolean hasVideo, hasAudio;
     private String drag;
     private float grab;
+    private final android.graphics.Rect cut = new android.graphics.Rect();
     private final Paint picture = new Paint(Paint.FILTER_BITMAP_FLAG);
     private String message = "";
 
@@ -151,10 +152,12 @@ final class TimelineView extends View {
             for (int i = 0; i < thumbs.size(); i++) {
                 Bitmap b = thumbs.get(i);
                 if (b == null) continue;
-                float th = y1 - y0, x = xOf(thumbTimes.get(i)[0]), tw = Math.max((R - l) / 10 + 1, th * b.getWidth() / Math.max(1, b.getHeight()));
-                float bh = tw * b.getHeight() / Math.max(1, b.getWidth());
-                r.set(x, y0 + (th - bh) / 2, x + tw, y0 + (th + bh) / 2);
-                c.drawBitmap(b, null, r, picture);
+                // each frame fills its own slot from the middle, like a strip of film
+                float x = xOf(thumbTimes.get(i)[0]), tw = (R - l) / 10, k = Math.max(tw / b.getWidth(), (y1 - y0) / b.getHeight());
+                int sw = Math.round(tw / k), sh = Math.round((y1 - y0) / k);
+                cut.set((b.getWidth() - sw) / 2, (b.getHeight() - sh) / 2, (b.getWidth() + sw) / 2, (b.getHeight() + sh) / 2);
+                r.set(x, y0, x + tw - d, y1);
+                c.drawBitmap(b, cut, r, picture);
             }
         }
         wave(c, l, R, hasVideo ? y1 - 26 * d : y0, y1, d);

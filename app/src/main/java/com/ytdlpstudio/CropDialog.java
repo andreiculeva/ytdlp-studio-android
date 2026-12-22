@@ -269,7 +269,7 @@ final class CropDialog {
             addView(pic, Ui.lp(Ui.dp(a, 36), Ui.dp(a, 34)));
             label = Ui.text(a, name, 13, Ui.MUTED, true);
             label.setPadding(0, Ui.dp(a, 6), 0, 0);
-            addView(label);
+            addView(label, Ui.lp(Ui.WRAP, Ui.WRAP));
             Ui.press(this);
             setSelected(false);
         }

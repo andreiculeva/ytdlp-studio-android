@@ -436,7 +436,7 @@ public final class MainActivity extends Activity implements DownloadManager.List
         j.prompted = true;
         String log = j.logText();
         String tail = log.length() > 3000 ? "…" + log.substring(log.length() - 3000) : log;
-        problemDlg = ProblemDialog.show(this, problemOf(j), j.url, j.realTitle ? j.title : j.url,
+        problemDlg = ProblemDialog.show(this, problemOf(j), j.url, j.shown(),
                 j.error + "\n\n" + tail, new Fixes(j.url) {
                     @Override
                     public void retry() {
@@ -716,7 +716,7 @@ public final class MainActivity extends Activity implements DownloadManager.List
         }), j.opts.mode.equals("audio") ? R.drawable.ic_music : R.drawable.ic_film);
         head.addView(tv, Ui.margins(Ui.lp(dp(84), dp(48)), this, 0, 0, 14, 0));
         LinearLayout col = Ui.column(this);
-        TextView t = Ui.text(this, j.title, 16, Ui.FG, true);
+        TextView t = Ui.text(this, j.shown(), 16, Ui.FG, true);
         t.setMaxLines(2);
         t.setEllipsize(TextUtils.TruncateAt.END);
         col.addView(t);
@@ -814,7 +814,9 @@ public final class MainActivity extends Activity implements DownloadManager.List
             r.setPadding(dp(20), dp(9), dp(8), dp(9));
             r.setBackground(Ui.ripple(MainActivity.this, 0, 0));
             thumb = new ThumbView(MainActivity.this);
-            r.addView(thumb, Ui.lp(dp(112), dp(64)));
+            LinearLayout.LayoutParams tp = Ui.lp(dp(112), dp(64));
+            tp.gravity = Gravity.TOP;
+            r.addView(thumb, tp);
             LinearLayout col = Ui.column(MainActivity.this);
             title = Ui.text(MainActivity.this, "", 15, Ui.FG, true);
             title.setMaxLines(2);
@@ -847,7 +849,7 @@ public final class MainActivity extends Activity implements DownloadManager.List
         void bind(Job j) {
             boolean same = job == j;
             job = j;
-            title.setText(j.title);
+            title.setText(j.shown());
             thumb.setArt(Thumbs.get(MainActivity.this, j, MainActivity.this::onChanged), j.opts.mode.equals("audio") ? R.drawable.ic_music : R.drawable.ic_film);
             boolean busy = j.status == Job.St.STARTING || j.status == Job.St.PROCESSING || j.status == Job.St.SAVING;
             float pct = j.isDone() || j.status == Job.St.PROCESSING || j.status == Job.St.SAVING ? 1 : j.progress / 100f;

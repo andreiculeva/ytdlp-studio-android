@@ -61,6 +61,7 @@ final class Btn extends LinearLayout {
     Btn setText(String s) {
         label.setText(s);
         label.setVisibility(s.isEmpty() ? GONE : VISIBLE);
+        gap();
         return this;
     }
 
@@ -68,9 +69,14 @@ final class Btn extends LinearLayout {
         icon.setVisibility(res == 0 ? GONE : VISIBLE);
         if (res != 0) {
             icon.setImageResource(res);
-            ((LayoutParams) icon.getLayoutParams()).setMarginEnd(label.getText().length() == 0 ? 0 : Ui.dp(getContext(), 8));
+            gap();
         }
         return this;
+    }
+
+    private void gap() {
+        ((LayoutParams) icon.getLayoutParams()).setMarginEnd(label.getText().length() == 0 ? 0 : Ui.dp(getContext(), 7));
+        icon.requestLayout();
     }
 
     void setBusy(boolean busy) {

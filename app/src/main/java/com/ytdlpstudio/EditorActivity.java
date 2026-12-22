@@ -191,14 +191,14 @@ public final class EditorActivity extends Activity {
         tr.setPadding(dp(20), dp(4), dp(20), dp(4));
         timeNow = Ui.text(this, "0:00.00", 14, Ui.FG, true);
         tr.addView(timeNow, Ui.lp(0, Ui.WRAP, 1));
-        View b5 = Ui.iconButton(this, R.drawable.ic_rotate_ccw, "Back 5 seconds");
+        View b5 = skip(R.drawable.ic_rotate_ccw, "Back 5 seconds");
         b5.setOnClickListener(v -> nudge(-5));
         tr.addView(b5);
         playBtn = Ui.iconButton(this, R.drawable.ic_play, "Play");
         playBtn.setBackground(Ui.ripple(this, Ui.RAISED, 23));
         playBtn.setOnClickListener(v -> togglePlay());
         tr.addView(playBtn, Ui.margins(Ui.lp(dp(46), dp(46)), this, 8, 0, 8, 0));
-        View f5 = Ui.iconButton(this, R.drawable.ic_rotate_cw, "Forward 5 seconds");
+        View f5 = skip(R.drawable.ic_rotate_cw, "Forward 5 seconds");
         f5.setOnClickListener(v -> nudge(5));
         tr.addView(f5);
         timeEnd = Ui.text(this, "0:00.00", 14, Ui.MUTED, false);
@@ -248,7 +248,7 @@ public final class EditorActivity extends Activity {
             t.addView(Ui.icon(this, TOOL_ICONS[i], Ui.MUTED, 22));
             TextView l = Ui.text(this, TOOLS[i], 12, Ui.MUTED, true);
             l.setPadding(0, dp(5), 0, 0);
-            t.addView(l);
+            t.addView(l, Ui.lp(Ui.WRAP, Ui.WRAP));
             t.setOnClickListener(v -> {
                 Ui.tick(v);
                 if (n == CROP) openCrop();
@@ -263,6 +263,21 @@ public final class EditorActivity extends Activity {
         updateStatus();
         updateResult();
         return root;
+    }
+
+    /** A circular arrow with the number of seconds inside. */
+    private View skip(int icon, String what) {
+        FrameLayout f = new FrameLayout(this);
+        f.setLayoutParams(Ui.lp(dp(46), dp(46)));
+        f.addView(Ui.icon(this, icon, Ui.FG, 27), new FrameLayout.LayoutParams(dp(27), dp(27), Gravity.CENTER));
+        TextView n = Ui.text(this, "5", 10, Ui.FG, true);
+        n.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.CENTER);
+        f.addView(n, p);
+        f.setBackground(Ui.ripple(this, 0, 23));
+        Ui.describe(f, what);
+        Ui.press(f);
+        return f;
     }
 
     private View buildStage() {
@@ -396,7 +411,13 @@ public final class EditorActivity extends Activity {
                 g.setSize(dp(5), dp(5));
                 dot = g;
             }
-            l.setCompoundDrawablesWithIntrinsicBounds(null, null, dot, null);
+            android.graphics.drawable.Drawable even = null;
+            if (dot != null) {                                  // same room on the left keeps the label centred
+                android.graphics.drawable.GradientDrawable g = Ui.round(this, 0, 3);
+                g.setSize(dp(5), dp(5));
+                even = g;
+            }
+            l.setCompoundDrawablesWithIntrinsicBounds(even, null, dot, null);
             l.setCompoundDrawablePadding(dp(4));
             t.setSelected(on);
         }
@@ -432,7 +453,8 @@ public final class EditorActivity extends Activity {
                 if (it == null || it.info == null || it.info.duration == null) return;
                 if (cut) it.cutFrom = it.cutTo = "";
                 else {
-                    double d = it.info.duration, len = Math.max(.2, d * .15), at = Math.max(0, Math.min(d - len, currentPos()));
+                    double d = it.info.duration, len = Math.max(.2, d * .15), p = currentPos();
+                    double at = p < d * .05 || p > d - len ? (d - len) / 2 : p;      // from the playhead, or the middle when it sits at an end
                     it.cutFrom = EditEngine.hms(at);
                     it.cutTo = EditEngine.hms(at + len);
                 }
@@ -599,7 +621,7 @@ public final class EditorActivity extends Activity {
         f.text("Title", null, "Title", same, Sheet.TEXT, () -> o.title, v -> o.title = v);
         f.text("Artist", null, "Artist", same, Sheet.TEXT, () -> o.artist, v -> o.artist = v);
         f.text("Album", null, "Album", same, Sheet.TEXT, () -> o.album, v -> o.album = v);
-        f.text("Year", null, "2026", same, Sheet.TEXT, () -> o.date, v -> o.date = v);
+        f.text("Date", null, "2026", same, Sheet.TEXT, () -> o.date, v -> o.date = v);
         f.text("Genre", null, "Genre", same, Sheet.TEXT, () -> o.genre, v -> o.genre = v);
         f.add(new ValueRow(this, 0, "Cover picture", o.cover.isEmpty() ? same : "New picture", () -> {
             Runnable pick = () -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), REQ_COVER);

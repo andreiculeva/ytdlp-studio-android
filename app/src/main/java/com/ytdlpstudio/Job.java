@@ -58,6 +58,14 @@ final class Job {
         return status == St.STARTING || status == St.DOWNLOADING || status == St.PROCESSING || status == St.SAVING;
     }
 
+    /** The real title, or a short form of the link until it's known. */
+    String shown() {
+        if (realTitle) return title;
+        if (url.startsWith("ytsearch")) return url.substring(url.indexOf(':') + 1);
+        String s = url.replaceFirst("^https?://(www\\.|m\\.)?", "");
+        return s.endsWith("/") ? s.substring(0, s.length() - 1) : s;
+    }
+
     boolean isFinished() {
         return status == St.DONE || status == St.PARTIAL || status == St.ERROR || status == St.CANCELLED;
     }
