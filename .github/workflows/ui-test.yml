@@ -5,6 +5,9 @@ on:
     branches: [ ui-test ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -33,7 +36,10 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
+          cores: 4
+          ram-size: 4096M
           script: |
+            sleep 45
             adb install -r app/build/outputs/apk/release/app-x86_64-release.apk
             python3 ci/ui_test.py
       - name: Check the cropped file
@@ -41,8 +47,11 @@ jobs:
         run: |
           sudo apt-get install -y -q ffmpeg >/dev/null
           find out -name "*.mp4" -exec sh -c 'echo "$1"; ffprobe -v error -show_entries stream=codec_name,width,height,duration -of csv=p=0 "$1"' _ {} \;
-      - uses: actions/upload-artifact@v4
+      - name: Publish screenshots to the ui-test-results branch
         if: always()
-        with:
-          name: screenshots
-          path: shots
+        run: |
+          cd shots
+          git init -q -b ui-test-results
+          git add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -q -m "Screenshots from run ${{ github.run_number }}"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ui-test-results

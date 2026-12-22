@@ -27,7 +27,15 @@ def nodes():
             out = []
             for e in ET.fromstring(x[x.index("<?xml"):].strip()).iter("node"):
                 b = list(map(int, re.findall(r"-?\d+", e.get("bounds", "0 0 0 0"))))
+                if e.get("package") not in (PKG, "com.android.permissioncontroller", "android", "com.android.systemui"):
+                    continue
                 out.append((e.get("text") or e.get("content-desc") or "", b, e.get("class", "")))
+            stuck = [b for t, b, _ in out if t == "Wait"]
+            if stuck:                       # another app on the slow emulator froze: dismiss and look again
+                b = stuck[0]
+                adb("shell", "input", "tap", str((b[0] + b[2]) // 2), str((b[1] + b[3]) // 2))
+                time.sleep(2)
+                continue
             return out
         except Exception:
             time.sleep(1)
@@ -78,9 +86,13 @@ def swipe_up():
 
 adb("shell", "pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS")
 adb("logcat", "-c")
+adb("shell", "settings", "put", "global", "hide_error_dialogs", "1")
 adb("shell", "am", "start", "-n", f"{PKG}/.MainActivity")
-check("engine starts", find(r"FFmpeg ready", 120))
+ok = check("engine starts", find(r"FFmpeg ready", 180))
 shot("main")
+if not ok:
+    open("shots/log.txt", "w").write(adb("logcat", "-d")[-400000:])
+    sys.exit(1)
 
 # ── update yt-dlp first, like the app advises
 tap(r"Options")
