@@ -374,7 +374,8 @@ public final class LoginActivity extends Activity {
             Sheet s = new Sheet(this).title("Not signed in yet?")
                     .message("The page doesn't look signed in to " + site.name + ". Finish signing in first, including any code it asks for.");
             s.button("Continue signing in", 0, Btn.PRIMARY, null);
-            s.button("Save anyway", 0, Btn.TONAL, () -> save(true));
+            if (site.key.equals("instagram.com")) s.button("Not now", 0, Btn.TONAL, this::finish);      // without its session cookie there is nothing useful to save
+            else s.button("Save anyway", 0, Btn.TONAL, () -> save(true));
             s.show();
             return;
         }

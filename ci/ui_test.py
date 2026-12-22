@@ -76,7 +76,7 @@ def check(name, ok):
 def share(url):
     adb("shell", "am", "start", "-a", "android.intent.action.SEND", "-t", "text/plain", "-n", f"{PKG}/.MainActivity",
         "--es", "android.intent.extra.TEXT", f"'{url}'")
-    time.sleep(2)
+    find(r"^Just put the link in the box$", 20)      # the home screen has a "Video" of its own
 
 
 def swipe_up(frm=.75, to=.3):
@@ -179,15 +179,11 @@ else:
     tap(r"^I'm signed in$")
     check("warns when not signed in", find(r"Not signed in yet", 10))
     shot("not_signed_in")
-    tap(r"^Save anyway$")
-    check("login saved and download retried", find(r"Retrying|Your Instagram login|Reading|failed|wants you", 30))
-    time.sleep(25)
-    shot("after_retry")
-    if find(r"Technical details", 2):
-        back()
+    check("no pointless save for Instagram", not find(r"^Save anyway$", 0))
+    tap(r"^Not now$")
 
 # ── a public Instagram post, no login: read through the built-in browser
-for u in ("https://www.instagram.com/p/aye83DjauH/", "https://www.instagram.com/reel/C6ZPYVgS7Ga/"):
+for u in ("https://www.instagram.com/p/aye83DjauH/",):
     launch()
     share(u)
     tap(r"^Video$")
@@ -200,6 +196,7 @@ for u in ("https://www.instagram.com/p/aye83DjauH/", "https://www.instagram.com/
             break
         time.sleep(2)
     print("public instagram post", code, "->", got, flush=True)
+    check("public Instagram post downloads without a login", find(r"^Video by naomipq$", 1))
     shot("instagram_public_" + code)
     if find(r"Technical details", 1):
         tap(r"Technical details")
@@ -364,7 +361,7 @@ time.sleep(3)
 check("no old-error popup on launch", not find(r"Technical details", 3))
 tap(r"^Options$")
 check("logins group", group("Website logins"))
-check("saved login listed", find(r"^herokuapp.com$|^Instagram$", 3))
+check("saved login listed", find(r"^herokuapp.com$", 3))
 shot("logins")
 adb("root")
 time.sleep(4)

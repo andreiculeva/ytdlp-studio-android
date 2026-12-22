@@ -385,8 +385,12 @@ public final class MainActivity extends Activity implements DownloadManager.List
     }
 
     private List<Job> visible() {
-        List<Job> l = new ArrayList<>();
-        for (Job j : mgr.snapshot()) if (!hidden.contains(j.id)) l.add(j);
+        // running first, then waiting in their order, then everything else with the newest on top
+        List<Job> l = new ArrayList<>(), next = new ArrayList<>(), rest = new ArrayList<>();
+        for (Job j : mgr.snapshot()) if (!hidden.contains(j.id)) (j.isActive() ? l : j.status == Job.St.QUEUED ? next : rest).add(j);
+        Collections.reverse(rest);
+        l.addAll(next);
+        l.addAll(rest);
         return l;
     }
 
@@ -429,8 +433,8 @@ public final class MainActivity extends Activity implements DownloadManager.List
         if (active > 0) parts.add(active + " downloading");
         if (queued > 0) parts.add(queued + " waiting");
         if (paused > 0) parts.add(paused + " paused");
-        if (failed > 0) parts.add(failed + " failed");
-        if (speed > 0) parts.add(Fmt.size(speed) + "/s");
+        if (speed > 0) parts.add(Fmt.size(speed).replace(' ', '\u00a0') + "/s");
+        else if (failed > 0) parts.add(failed + " failed");
         queueInfo.setText(parts.isEmpty() ? list.size() + (list.size() == 1 ? " item" : " items") : TextUtils.join(", ", parts));
         queueHead.setVisibility(list.isEmpty() ? View.GONE : View.VISIBLE);
         emptyView.setVisibility(list.isEmpty() ? View.VISIBLE : View.GONE);
