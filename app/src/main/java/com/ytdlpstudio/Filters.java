@@ -62,6 +62,30 @@ final class Filters {
         return NONE;
     }
 
+    /** The three colour channels after their own curve and the overall one, as 256 pixels. */
+    static int[] curve(float[] v) {
+        int[] px = new int[256];
+        for (int i = 0; i < 256; i++) {
+            int c = 255;
+            for (int ch = 1; ch <= 3; ch++) c = c << 8 | Math.round(255 * bend(v, 0, bend(v, ch, i / 255f)));
+            px[i] = c;
+        }
+        return px;
+    }
+
+    /** Smooth line through five points that never swings past them. */
+    static float bend(float[] v, int which, float x) {
+        int o = which * 5, k = Math.min(3, (int) (Math.max(0, Math.min(1, x)) * 4));
+        float t = Math.max(0, Math.min(1, x)) * 4 - k, a = v[o + k], b = v[o + k + 1];
+        float m0 = k == 0 ? b - a : slope(a - v[o + k - 1], b - a), m1 = k == 3 ? b - a : slope(b - a, v[o + k + 2] - b);
+        float t2 = t * t, t3 = t2 * t;
+        return Math.max(0, Math.min(1, (2 * t3 - 3 * t2 + 1) * a + (t3 - 2 * t2 + t) * m0 + (3 * t2 - 2 * t3) * b + (t3 - t2) * m1));
+    }
+
+    private static float slope(float a, float b) {
+        return a * b <= 0 ? 0 : 2 * a * b / (a + b);
+    }
+
     /** A small sample of the filter, for the picker. The same sums as the shader, done by the processor. */
     static android.graphics.Bitmap sample(android.graphics.Bitmap src, F f) {
         int w = src.getWidth(), h = src.getHeight();

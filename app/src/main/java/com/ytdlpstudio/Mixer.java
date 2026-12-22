@@ -19,6 +19,7 @@ final class Mixer {
         String id, path;
         long start, len, in, fadeIn, fadeOut;
         float vol, speed;
+        float[] tone;
     }
 
     private final Opener opener;
@@ -37,16 +38,16 @@ final class Mixer {
         for (int i = 0; i < p.clips.size(); i++) {
             Project.Clip c = p.clips.get(i);
             if (c.image || !c.hasAudio || c.vol <= 0) continue;
-            Voice v = voice("c" + c.id, c.path, p.startOf(i), c.dur(), c.in, c.vol, c.speed);
+            Voice v = voice("c" + c.id, c.path, p.startOf(i), c.dur(), c.in, c.vol, c.speed, c.tone);
             // transitions cross-fade the sound as well
             v.fadeIn = Math.max(c.fadeIn, p.transAfter(i - 1));
             v.fadeOut = Math.max(c.fadeOut, p.transAfter(i));
             l.add(v);
         }
-        for (Project.Layer y : p.layers) if (y.kind.equals("video") && y.hasAudio && y.vol > 0) l.add(voice("l" + y.id, y.path, y.start, y.len, y.in, y.vol, y.speed));
+        for (Project.Layer y : p.layers) if (!y.hidden && y.kind.equals("video") && y.hasAudio && y.vol > 0) l.add(voice("l" + y.id, y.path, y.start, y.len, y.in, y.vol, y.speed, y.tone));
         for (Project.Sound s : p.sounds) {
             if (s.vol <= 0) continue;
-            Voice v = voice("s" + s.id, s.path, s.start, s.dur(), s.in, s.vol, s.speed);
+            Voice v = voice("s" + s.id, s.path, s.start, s.dur(), s.in, s.vol, s.speed, s.tone);
             v.fadeIn = s.fadeIn;
             v.fadeOut = s.fadeOut;
             l.add(v);
@@ -60,7 +61,7 @@ final class Mixer {
         }
     }
 
-    private static Voice voice(String id, String path, long start, long len, long in, float vol, float speed) {
+    private static Voice voice(String id, String path, long start, long len, long in, float vol, float speed, float[] tone) {
         Voice v = new Voice();
         v.id = id;
         v.path = path;
@@ -69,11 +70,12 @@ final class Mixer {
         v.in = in;
         v.vol = vol;
         v.speed = speed;
+        v.tone = tone;
         return v;
     }
 
     private static String key(Voice v) {
-        return v.id + "|" + v.path + "|" + v.speed;
+        return v.id + "|" + v.path + "|" + v.speed + "|" + v.tone[Project.T_PITCH];
     }
 
     boolean empty() {
@@ -94,6 +96,7 @@ final class Mixer {
             int skip = (int) Math.max(0, v.start - pos), n = (int) Math.min(frames, v.start + v.len - pos) - skip;
             if (n <= 0) continue;
             long local = pos + skip - v.start;
+            ((Tone) r).set(v.tone);
             r.read(Math.round(Pcm.frames(v.in) / (double) v.speed) + local, tmp, n);
             float fi = Pcm.frames(v.fadeIn), fo = Pcm.frames(v.fadeOut);
             for (int i = 0; i < n; i++) {
@@ -123,7 +126,7 @@ final class Mixer {
             silent.add(v.path);
             return null;
         }
-        r = Stretch.of(raw, v.speed);
+        r = new Tone(Pitch.of(raw, v.speed, v.tone[Project.T_PITCH]));
         open.put(k, r);
         return r;
     }

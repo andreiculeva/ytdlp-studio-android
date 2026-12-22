@@ -25,7 +25,7 @@ final class Place {
             p.w = s[0] * l.scale;
             p.h = s[1] * l.scale;
         } else {
-            float a = l.kind.equals("shape") ? TextArt.shapeAspect(l.shape) : l.w > 0 && l.h > 0 ? l.w / (float) l.h : 1, base = m * (l.kind.equals("shape") ? .3f : .5f);
+            float a = l.kind.equals("shape") ? TextArt.shapeAspect(l.shape) : l.aspect(), base = m * (l.kind.equals("shape") ? .3f : .5f);
             p.w = (a >= 1 ? base : base * a) * l.scale;
             p.h = (a >= 1 ? base / a : base) * l.scale;
         }

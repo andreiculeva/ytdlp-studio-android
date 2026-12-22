@@ -6,14 +6,12 @@ import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioTimestamp;
 import android.media.AudioTrack;
-import android.opengl.GLES20;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.Process;
 import android.view.Surface;
 
-import java.nio.ByteBuffer;
 import java.util.function.Consumer;
 
 /** Plays a project in a window. Sound sets the pace and pictures follow it. */
@@ -39,6 +37,8 @@ final class Player {
     private volatile boolean playing, closed;
     /** Silences the preview, so a voice recording doesn't pick it up. */
     volatile boolean mute;
+    /** Sound-only projects have no picture to draw. */
+    volatile boolean blind;
     private volatile Sound sound;
     private boolean drawing;
     private int tries;
@@ -157,28 +157,13 @@ final class Player {
             if (comp != null && project.total() > 0) try {
                 int[] s = project.size(1080);
                 comp.draw(Math.min(want, Math.max(0, total - 1000)), s[0], s[1], 4000, true, () -> false);
-                b = read(s[0], s[1]);
+                b = comp.grab();
             } catch (RuntimeException ignored) {
             }
             Bitmap r = b;
             main.post(() -> done.accept(r));
             draw.run();
         });
-    }
-
-    /** What was last drawn, as a bitmap. */
-    static Bitmap read(int w, int h) {
-        ByteBuffer d = ByteBuffer.allocateDirect(w * h * 4);
-        GLES20.glReadPixels(0, 0, w, h, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, d);
-        d.rewind();
-        Bitmap up = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-        up.copyPixelsFromBuffer(d);
-        android.graphics.Matrix m = new android.graphics.Matrix();
-        m.setScale(1, -1);
-        Bitmap b = Bitmap.createBitmap(up, 0, 0, w, h, m, false);
-        if (b != up) up.recycle();
-        b.setHasAlpha(false);
-        return b;
     }
 
     void close() {
@@ -200,7 +185,8 @@ final class Player {
         public void run() {
             gl.removeCallbacks(this);
             drawing = false;
-            if (closed || comp == null || egl == null || !egl.attached()) return;
+            boolean see = comp != null && egl != null && egl.attached();
+            if (closed || !see && !blind) return;
             if (playing) {
                 Sound s = sound;
                 long t = s == null ? want : s.clock();
@@ -212,16 +198,20 @@ final class Player {
                     });
                     t = Math.max(0, total - 1000);
                 } else if (t > want || want - t > 200_000) want = t;
-                paint(want, 40, () -> closed);
-                comp.ahead(want);
+                if (see) {
+                    paint(want, 40, () -> closed);
+                    comp.ahead(want);
+                }
                 long now = want;
                 main.post(() -> {
                     if (playing) listener.onTime(now);
                 });
                 drawing = true;
-                gl.post(this);
+                if (see) gl.post(this);
+                else gl.postDelayed(this, 16);
                 return;
             }
+            if (!see) return;
             long t = want;
             boolean right = paint(Math.min(t, Math.max(0, total - 1000)), 250, () -> closed || playing || want != t);
             if (want != t || !right && tries++ < 40) {              // the finger moved on, or a file is still opening

@@ -36,8 +36,14 @@ final class Compositor {
     }
 
     private final Context c;
-    private final Gl.Program video, bitmap, plain, blur, trans, copy;
-    private final Gl.Canvas a = new Gl.Canvas(), b = new Gl.Canvas(), main = new Gl.Canvas(), s1 = new Gl.Canvas(), s2 = new Gl.Canvas();
+    /** Ways a layer can mix with what's under it; the position is the number the shader uses. */
+    static final String[] BLENDS = {"Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten", "Dodge", "Burn", "Hard light", "Soft light", "Difference", "Add", "Colour", "Light"};
+    private static final Project.Look NEUTRAL = new Project.Look();
+    private static final float[] FLAT = {1, 0, 0, 0, 1, 0};
+
+    private final Gl.Program video, bitmap, plain, blur, trans, copy, mix, window, pixel;
+    private final Gl.Canvas a = new Gl.Canvas(), b = new Gl.Canvas(), s1 = new Gl.Canvas(), s2 = new Gl.Canvas(), over = new Gl.Canvas(), t1 = new Gl.Canvas(), t2 = new Gl.Canvas();
+    private Gl.Canvas main = new Gl.Canvas(), spare = new Gl.Canvas();
     private final List<Slot> open = new ArrayList<>();
     private final Map<String, Pic> pics = new LinkedHashMap<>();
     private final Set<String> using = new HashSet<>();
@@ -47,7 +53,6 @@ final class Compositor {
     private boolean exact;
     private BooleanSupplier stop;
     private float seconds;
-    private int dbg;
 
     Compositor(Context ctx) throws IOException {
         c = ctx.getApplicationContext();
@@ -58,6 +63,9 @@ final class Compositor {
         blur = new Gl.Program(v, Assets.text(c, "shaders/blur.frag"), "");
         trans = new Gl.Program(v, Assets.text(c, "shaders/transition.frag"), "");
         copy = new Gl.Program(v, "precision mediump float; uniform sampler2D uSrc; varying vec2 vUv; void main() { gl_FragColor = vec4(texture2D(uSrc, vUv).rgb, 1.0); }", "");
+        mix = new Gl.Program(v, Assets.text(c, "shaders/blend.frag"), "");
+        window = new Gl.Program(v, Assets.text(c, "shaders/window.frag"), "");
+        pixel = new Gl.Program(v, Assets.text(c, "shaders/pixel.frag"), "");
         GLES20.glDisable(GLES20.GL_DEPTH_TEST);
     }
 
@@ -82,7 +90,7 @@ final class Compositor {
         int i = p.clipAt(t);
         if (i < 0 || t >= p.mainEnd() && p.mainEnd() > 0 && export) {
             main.target();
-            clear(p.backColor);
+            background();
         } else {
             long into = p.transAfter(i), left = p.startOf(i) + p.clips.get(i).dur() - t;
             if (into > 0 && left < into) {
@@ -103,7 +111,11 @@ final class Compositor {
             } else scene(main, i, t, W, H);
         }
         main.target();
-        for (Project.Layer l : p.layers) if (t >= l.start && t < l.end()) layer(l, t, W, H);
+        boolean photo = p.kind.equals("photo");
+        for (Project.Layer l : p.layers) if (!l.hidden && (photo || t >= l.start && t < l.end())) {
+            layer(l, photo ? l.start + l.len / 2 : t, W, H);
+            main.target();
+        }
         tidy();
         return complete;
     }
@@ -112,9 +124,46 @@ final class Compositor {
     void show(int w, int h) {
         Gl.window(w, h);
         GLES20.glDisable(GLES20.GL_BLEND);
+        if (p.clear && !exact) {                                 // the usual checks behind see-through parts, on screen only
+            window.use();
+            pic(window.u("uSrc"), 0, GLES20.GL_TEXTURE_2D, main.tex);
+            quad(window, FULL, UNIT, STRAIGHT);
+            float k = Math.max(8, Math.min(w, h) / 36f);
+            GLES20.glUniform2f(window.u("uGrid"), Math.round(w / k), Math.round(h / k));
+            Gl.square();
+            return;
+        }
         copy.use();
         pic(copy.u("uSrc"), 0, GLES20.GL_TEXTURE_2D, main.tex);
         quad(copy, FULL, UNIT, STRAIGHT);
+        Gl.square();
+    }
+
+    /** The finished picture as a bitmap, see-through parts included. */
+    Bitmap grab() {
+        spare.size(main.w, main.h);
+        spare.target();
+        GLES20.glDisable(GLES20.GL_BLEND);
+        plainCopy(main.tex, new float[]{2, 0, 0, 0, 2, 0, -1, -1, 1});        // upside down, because reading starts at the bottom
+        java.nio.ByteBuffer d = java.nio.ByteBuffer.allocateDirect(main.w * main.h * 4);
+        GLES20.glReadPixels(0, 0, main.w, main.h, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, d);
+        d.rewind();
+        Bitmap r = Bitmap.createBitmap(main.w, main.h, Bitmap.Config.ARGB_8888);
+        r.copyPixelsFromBuffer(d);
+        if (!p.clear) r.setHasAlpha(false);
+        return r;
+    }
+
+    /** One picture through a program with neutral settings, keeping its transparency. */
+    private void plainCopy(int tex, float[] pos) {
+        bitmapLike(tex, pos, UNIT, 1, 1, 1, NEUTRAL, null, false);
+    }
+
+    private void bitmapLike(int tex, float[] pos, float[] uv, float alpha, float w, float h, Project.Look k, Project.Layer frame, boolean shadow) {
+        bitmap.use();
+        pic(bitmap.u("uSrc"), 0, GLES20.GL_TEXTURE_2D, tex);
+        quad(bitmap, pos, uv, STRAIGHT);
+        look(bitmap, alpha, k, w, h, w / h, null, frame, w, h, shadow);
         Gl.square();
     }
 
@@ -147,7 +196,7 @@ final class Compositor {
             Pic g = file(k.path);
             if (g == null) {
                 to.target();
-                clear(p.backColor);
+                background();
                 return;
             }
             kind = GLES20.GL_TEXTURE_2D;
@@ -159,7 +208,7 @@ final class Compositor {
             complete &= ok || v.failed();
             if (v.at() == Long.MIN_VALUE) {                      // nothing decoded yet
                 to.target();
-                clear(p.backColor);
+                background();
                 return;
             }
             kind = GLES11Ext.GL_TEXTURE_EXTERNAL_OES;
@@ -192,10 +241,10 @@ final class Compositor {
             dim[0] = -.55f;
             Project.Look dark = new Project.Look();
             dark.adj = dim;
-            picture(plain, GLES20.GL_TEXTURE_2D, s1.tex, null, new float[]{1, 0, 0, 0, 1, 0}, STRAIGHT, 1, dark, sw, sh, 1, null);
+            picture(plain, GLES20.GL_TEXTURE_2D, s1.tex, null, FLAT, STRAIGHT, 1, dark, sw, sh, 1, null);
         } else {
             to.target();
-            clear(p.backColor);
+            background();
         }
         blend();
         picture(g, kind, tex, at.ndc(W, H), uv, m, k.opacity, k, pw, ph, at.w / at.h, null);
@@ -242,13 +291,15 @@ final class Compositor {
         blend();
         float[] uv = {l.flipH ? -1 : 1, 0, l.flipH ? 1 : 0, 0, 1, 0};
         float[] key = l.key ? new float[]{(l.keyColor >> 16 & 255) / 255f, (l.keyColor >> 8 & 255) / 255f, (l.keyColor & 255) / 255f, Math.max(.02f, l.keyRange)} : null;
+        float[] cut = Place.map(l.crop[2], 0, l.crop[0], 0, l.crop[3], l.crop[1]);
+        uv = Place.then(uv, cut);
         if (l.kind.equals("video")) {
             long src = Math.min(Math.max(l.in, l.srcDur - 1000), l.in + Math.round(done * (double) l.speed));
             VideoSource v = claim("l" + l.id, l.path, src);
             boolean ok = v.show(src, budget(), stop);
             complete &= ok || v.failed();
             if (v.at() == Long.MIN_VALUE) return;
-            picture(video, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, v.tex, at.ndc(W, H), Place.then(uv, Place.unturn(v.turns)), v.matrix, alpha, l, l.w, l.h, at.w / at.h, key);
+            stack(l, video, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, v.tex, at, Place.then(uv, Place.unturn(v.turns)), v.matrix, alpha, l.w, l.h, key, W, H);
             return;
         }
         Pic g;
@@ -260,25 +311,117 @@ final class Compositor {
             g = pics.get(k);
             if (g == null) {
                 float big = Math.min(step, 2000 / Math.max(1, Math.max(at.w, at.h) / Math.max(.01f, l.scale)));
-                g = load(k, text ? TextArt.text(l, size * big, W * .92f * big, letters) : TextArt.shape(l, Place.layer(l, W, H).w / l.scale * big, Place.layer(l, W, H).h / l.scale * big));
+                Place one = Place.layer(l, W, H);
+                g = load(k, text ? TextArt.text(l, size * big, W * .92f * big, letters) : TextArt.shape(l, one.w / l.scale * big, one.h / l.scale * big));
             }
             g.used = SystemClock.uptimeMillis();
         }
-        Gl.check("before layer");
-        if (g != null) picture(bitmap, GLES20.GL_TEXTURE_2D, g.tex, at.ndc(W, H), uv, BITMAP, alpha, l, g.w, g.h, at.w / at.h, key);
-        Gl.check("layer");
-        if (g != null && dbg++ < 40) {
-            java.nio.ByteBuffer q = java.nio.ByteBuffer.allocateDirect(4);
-            GLES20.glReadPixels((int) Math.max(0, Math.min(W - 1, at.cx)), (int) Math.max(0, Math.min(H - 1, H - at.cy)), 1, 1, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, q);
-            android.util.Log.w("Studio", "dbg " + l.kind + " a=" + alpha + " tex=" + g.tex + " " + g.w + "x" + g.h + " at " + at.cx + "," + at.cy + " " + at.w + "x" + at.h + " px " + (q.get(0) & 255) + "," + (q.get(1) & 255) + "," + (q.get(2) & 255) + " col " + Integer.toHexString(l.color));
+        if (g != null) stack(l, bitmap, GLES20.GL_TEXTURE_2D, g.tex, at, uv, BITMAP, alpha, g.w, g.h, key, W, H);
+    }
+
+    /** Puts one layer on the picture, with its own blur, shadow, frame and way of mixing. */
+    private void stack(Project.Layer l, Gl.Program g, int kind, int tex, Place at, float[] uv, float[] m, float alpha, float w, float h, float[] key, int W, int H) {
+        boolean soft = l.soft > 0 || l.pixel > 0, media = l.kind.equals("image") || l.kind.equals("video");
+        Project.Layer frame = media ? l : null;
+        if (soft) {                                              // blurred or pixelated: coloured into a canvas of its own first
+            float k = Math.min(1, (l.soft > 0 ? 420 : 900) / Math.max(1, Math.max(at.w, at.h)));
+            int tw = Math.max(4, Math.round(at.w * k)), th = Math.max(4, Math.round(at.h * k));
+            t1.size(tw, th);
+            t1.target();
+            GLES20.glDisable(GLES20.GL_BLEND);
+            picture(g, kind, tex, null, uv, m, 1, l, w, h, at.w / at.h, key);
+            if (l.pixel > 0) {
+                t2.size(tw, th);
+                t2.target();
+                pixel.use();
+                pic(pixel.u("uSrc"), 0, GLES20.GL_TEXTURE_2D, t1.tex);
+                quad(pixel, FULL, UNIT, STRAIGHT);
+                float n = Math.max(3, 1 / (l.pixel * .22f + .004f)), s = Math.min(at.w, at.h);
+                GLES20.glUniform2f(pixel.u("uGrid"), Math.max(2, Math.round(n * at.w / s)), Math.max(2, Math.round(n * at.h / s)));
+                Gl.square();
+                t1.target();
+                GLES20.glDisable(GLES20.GL_BLEND);
+                plainCopy(t2.tex, FULL);
+            }
+            if (l.soft > 0) {
+                t2.size(tw, th);
+                float reach = l.soft * Math.min(tw, th) * .16f;
+                for (int n = 0; n < 4; n++) {
+                    float x = reach * (n + 1) / 10f;
+                    soften(t1, t2, x / tw, 0);
+                    soften(t2, t1, 0, x / th);
+                }
+            }
+        }
+        float[] pos = at.ndc(W, H);
+        if (l.drop > 0) {                                        // drop shadow: the outline, blurred and moved down a little
+            int sw = Math.max(8, W / 3), sh = Math.max(8, H / 3);
+            s1.size(sw, sh);
+            s2.size(sw, sh);
+            s1.target();
+            GLES20.glClearColor(0, 0, 0, 0);
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+            GLES20.glDisable(GLES20.GL_BLEND);
+            if (soft) bitmapLike(t1.tex, Place.gl(pos), UNIT, 1, at.w, at.h, NEUTRAL, frame, true);
+            else {
+                g.use();
+                pic(g.u("uSrc"), kind == GLES20.GL_TEXTURE_2D ? 0 : 3, kind, tex);
+                quad(g, Place.gl(pos), Place.gl(uv), m);
+                look(g, 1, NEUTRAL, w, h, at.w / at.h, key, frame, at.w, at.h, true);
+                Gl.square();
+            }
+            float reach = l.drop * Math.min(sw, sh) * .02f;
+            for (int n = 0; n < 3; n++) {
+                soften(s1, s2, reach * (n + 1) / 6 / sw, 0);
+                soften(s2, s1, 0, reach * (n + 1) / 6 / sh);
+            }
+            main.target();
+            blend();
+            float off = l.drop * .035f * Math.min(W, H) / H * 2;
+            bitmapLike(s1.tex, new float[]{2, 0, 0, 0, -2, 0, -1, 1 - off, 1}, UNIT, alpha * (.35f + .4f * l.drop), W, H, NEUTRAL, null, false);
+        }
+        boolean mixed = l.blend > 0 && l.blend < BLENDS.length;
+        if (mixed) {
+            over.size(W, H);
+            over.target();
+            GLES20.glClearColor(0, 0, 0, 0);
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+        } else main.target();
+        blend();
+        if (soft) bitmapLike(t1.tex, Place.gl(pos), UNIT, alpha, at.w, at.h, NEUTRAL, frame, false);
+        else {
+            g.use();
+            pic(g.u("uSrc"), kind == GLES20.GL_TEXTURE_2D ? 0 : 3, kind, tex);
+            quad(g, Place.gl(pos), Place.gl(uv), m);
+            look(g, alpha, l, w, h, at.w / at.h, key, frame, at.w, at.h, false);
+            Gl.square();
+        }
+        if (mixed) {
+            spare.size(W, H);
+            spare.target();
+            GLES20.glDisable(GLES20.GL_BLEND);
+            mix.use();
+            pic(mix.u("uA"), 0, GLES20.GL_TEXTURE_2D, main.tex);
+            pic(mix.u("uB"), 1, GLES20.GL_TEXTURE_2D, over.tex);
+            quad(mix, FULL, UNIT, STRAIGHT);
+            GLES20.glUniform1i(mix.u("uKind"), l.blend);
+            Gl.square();
+            Gl.Canvas x = main;
+            main = spare;
+            spare = x;
         }
     }
 
     // ───────────────────────────────────────────── drawing one picture
     private void picture(Gl.Program g, int kind, int tex, float[] pos, float[] uv, float[] m, float alpha, Project.Look k, float w, float h, float aspect, float[] key) {
         g.use();
-        pic(g.u("uSrc"), 0, kind, tex);
+        pic(g.u("uSrc"), kind == GLES20.GL_TEXTURE_2D ? 0 : 3, kind, tex);      // decoder pictures get a slot of their own: some drivers mix the two kinds up
         quad(g, pos == null ? FULL : Place.gl(pos), Place.gl(uv), m);
+        look(g, alpha, k, w, h, aspect, key, null, w, h, false);
+        Gl.square();
+    }
+
+    private void look(Gl.Program g, float alpha, Project.Look k, float w, float h, float aspect, float[] key, Project.Layer frame, float onW, float onH, boolean shadow) {
         GLES20.glUniform1f(g.u("uAlpha"), alpha);
         GLES20.glUniform2f(g.u("uPx"), 1 / Math.max(1, w), 1 / Math.max(1, h));
         GLES20.glUniform1fv(g.u("uAdj[0]"), 11, k.adj, 0);
@@ -291,7 +434,28 @@ final class Compositor {
         GLES20.glUniform1f(g.u("uAmt"), f == Filters.NONE ? 0 : k.filterAmt);
         GLES20.glUniform4fv(g.u("uKey"), 1, key == null ? new float[4] : key, 0);
         GLES20.glUniform1f(g.u("uAspect"), aspect);
-        Gl.square();
+        boolean mixed = k.mixed(), curved = k.curved();
+        GLES20.glUniform1f(g.u("uHasHsl"), mixed ? 1 : 0);
+        if (mixed) GLES20.glUniform1fv(g.u("uHsl[0]"), 24, k.hsl, 0);
+        GLES20.glUniform1f(g.u("uHasCurve"), curved ? 1 : 0);
+        GLES20.glUniform1i(g.u("uCurve"), 2);
+        if (curved) pic(g.u("uCurve"), 2, GLES20.GL_TEXTURE_2D, curve(k.curve));
+        GLES20.glUniform2f(g.u("uSize"), onW, onH);
+        GLES20.glUniform1f(g.u("uRound"), frame == null ? 0 : frame.round);
+        int bc = frame == null ? 0 : frame.borderColor;
+        GLES20.glUniform4f(g.u("uBorder"), (bc >> 16 & 255) / 255f, (bc >> 8 & 255) / 255f, (bc & 255) / 255f, frame == null ? 0 : frame.border);
+        GLES20.glUniform1f(g.u("uShadowOnly"), shadow ? 1 : 0);
+    }
+
+    private int curve(float[] v) {
+        String k = "curve" + java.util.Arrays.toString(v);
+        Pic g = pics.get(k);
+        if (g == null) {
+            int[] px = Filters.curve(v);
+            g = load(k, Bitmap.createBitmap(px, 256, 1, Bitmap.Config.ARGB_8888));
+        }
+        g.used = SystemClock.uptimeMillis();
+        return g.tex;
     }
 
     private static void quad(Gl.Program g, float[] pos, float[] uv, float[] tex) {
@@ -309,6 +473,30 @@ final class Compositor {
     private static void blend() {
         GLES20.glEnable(GLES20.GL_BLEND);
         GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
+    }
+
+    private void background() {
+        if (p.clear) {
+            GLES20.glClearColor(0, 0, 0, 0);
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+            return;
+        }
+        clear(p.backColor);
+        if (p.backColor2 == 0) return;
+        String k = "back" + p.backColor + "," + p.backColor2;
+        Pic g = pics.get(k);
+        if (g == null) {
+            Bitmap m = Bitmap.createBitmap(1, 2, Bitmap.Config.ARGB_8888);
+            m.setPixel(0, 0, p.backColor);
+            m.setPixel(0, 1, p.backColor2);
+            g = load(k, m);
+        }
+        g.used = SystemClock.uptimeMillis();
+        GLES20.glDisable(GLES20.GL_BLEND);
+        copy.use();
+        pic(copy.u("uSrc"), 0, GLES20.GL_TEXTURE_2D, g.tex);
+        quad(copy, FULL, new float[]{1, 0, 0, 0, .5f, 0, 0, .25f, 1}, BITMAP);          // from the middle of one pixel to the middle of the other
+        Gl.square();
     }
 
     private static void clear(int color) {
@@ -393,6 +581,6 @@ final class Compositor {
         open.clear();
         for (Pic g : pics.values()) Gl.free(g.tex);
         pics.clear();
-        for (Gl.Canvas k : new Gl.Canvas[]{a, b, main, s1, s2}) k.close();
+        for (Gl.Canvas k : new Gl.Canvas[]{a, b, main, spare, over, t1, t2, s1, s2}) k.close();
     }
 }

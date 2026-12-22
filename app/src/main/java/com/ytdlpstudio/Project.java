@@ -21,19 +21,39 @@ final class Project {
         public float filterAmt = 1;
         /** Values -1..1 (or 0..1), in the order of ADJ. */
         public float[] adj = new float[ADJ.length];
+        /** Colour mixer: hue, saturation and lightness (-1..1) for red orange yellow green aqua blue purple pink. */
+        public float[] hsl = new float[24];
+        /** Overall, red, green and blue curve: height at 0, 1/4, 1/2, 3/4 and 1. */
+        public float[] curve = STRAIGHT.clone();
+        /** Sound: bass, mids, treble (dB), pitch (half tones), echo (0..1), left/right (-1..1). */
+        public float[] tone = new float[6];
 
         void lookFrom(Look o) {
             filter = o.filter;
             filterAmt = o.filterAmt;
             adj = o.adj.clone();
+            hsl = o.hsl.clone();
+            curve = o.curve.clone();
+        }
+
+        boolean mixed() {
+            for (float v : hsl) if (v != 0) return true;
+            return false;
+        }
+
+        boolean curved() {
+            return !java.util.Arrays.equals(curve, STRAIGHT);
         }
 
         boolean plain() {
             if (!filter.isEmpty()) return false;
             for (float v : adj) if (v != 0) return false;
-            return true;
+            return !mixed() && !curved();
         }
     }
+
+    static final float[] STRAIGHT = {0, .25f, .5f, .75f, 1, 0, .25f, .5f, .75f, 1, 0, .25f, .5f, .75f, 1, 0, .25f, .5f, .75f, 1};
+    static final int T_BASS = 0, T_MID = 1, T_HIGH = 2, T_PITCH = 3, T_ECHO = 4, T_SIDE = 5;
 
     static final String[] ADJ = {"Brightness", "Contrast", "Saturation", "Warmth", "Tint", "Highlights", "Shadows", "Sharpness", "Vignette", "Fade", "Grain"};
     static final int A_BRIGHT = 0, A_CONTRAST = 1, A_SAT = 2, A_WARM = 3, A_TINT = 4, A_HIGH = 5, A_SHADOW = 6, A_SHARP = 7, A_VIGNETTE = 8, A_FADE = 9, A_GRAIN = 10;
@@ -87,6 +107,19 @@ final class Project {
         public int keyColor = 0xFF00FF00;
         public float keyRange = .35f;
         public int lane;
+        /** Where the picture came from before parts were erased, so they can be brought back. */
+        public String orig = "";
+        public float[] crop = {0, 0, 1, 1};
+        public boolean flipV, hidden, locked;
+        /** Position in Compositor.BLENDS. */
+        public int blend;
+        /** Corner rounding (0..0.5), border width, drop shadow, blur and pixel size, all as parts of the shorter side. */
+        public float round, border, drop, soft, pixel;
+        public int borderColor = 0xFFFFFFFF;
+
+        float aspect() {
+            return w > 0 && h > 0 ? w * crop[2] / Math.max(1e-6f, h * crop[3]) : 1;
+        }
 
         long end() {
             return start + len;
@@ -94,7 +127,7 @@ final class Project {
     }
 
     /** Music, a recording, or sound taken from a clip. */
-    static final class Sound {
+    static final class Sound extends Look {
         public String id = newId(), path = "", name = "";
         public long start, in, out, srcDur, fadeIn, fadeOut;
         public float vol = 1, speed = 1;
@@ -116,6 +149,13 @@ final class Project {
     public int ratioW, ratioH;
     public boolean blurBack = true;
     public int backColor = 0xFF000000;
+    /** 0 = plain; otherwise the background runs from backColor at the top to this. */
+    public int backColor2;
+    /** video, photo or audio. */
+    public String kind = "video";
+    /** Photos have an exact size in pixels, and may have no background at all. */
+    public int pw, ph;
+    public boolean clear;
     final List<Clip> clips = new ArrayList<>();
     final List<Layer> layers = new ArrayList<>();
     final List<Sound> sounds = new ArrayList<>();
@@ -163,6 +203,7 @@ final class Project {
     }
 
     double aspect() {
+        if (pw > 0 && ph > 0) return pw / (double) ph;
         if (ratioW > 0 && ratioH > 0) return ratioW / (double) ratioH;
         if (clips.isEmpty()) return 9 / 16.0;
         Clip c = clips.get(0);
@@ -203,9 +244,11 @@ final class Project {
 
     /** Gives each item the first free row, so nothing on the timeline overlaps. */
     void layOut() {
-        layers.sort((a, b) -> Long.compare(a.start, b.start));
+        if (kind.equals("photo")) return;                      // there the order means what lies on top
+        List<Layer> byTime = new ArrayList<>(layers);
+        byTime.sort((a, b) -> Long.compare(a.start, b.start));
         List<Long> ends = new ArrayList<>();
-        for (Layer l : layers) l.lane = lane(ends, l.start, l.end());
+        for (Layer l : byTime) l.lane = lane(ends, l.start, l.end());
         sounds.sort((a, b) -> Long.compare(a.start, b.start));
         ends.clear();
         for (Sound s : sounds) s.lane = lane(ends, s.start, s.end());

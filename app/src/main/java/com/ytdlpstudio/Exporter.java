@@ -23,8 +23,8 @@ import java.util.function.DoubleConsumer;
 
 /** Turns a project into a file, frame by frame, with the phone's video encoder. */
 final class Exporter {
-    static final String[] FORMATS = {"mp4", "hevc", "mov", "mkv", "webm", "gif", "mp3", "m4a", "wav"};
-    static final String[] FORMAT_NAMES = {"MP4", "MP4, smaller (H.265)", "MOV", "MKV", "WebM", "Animated GIF", "MP3, sound only", "M4A, sound only", "WAV, sound only"};
+    static final String[] FORMATS = {"mp4", "hevc", "mov", "mkv", "webm", "gif", "mp3", "m4a", "wav", "flac", "opus"};
+    static final String[] FORMAT_NAMES = {"MP4", "MP4, smaller (H.265)", "MOV", "MKV", "WebM", "Animated GIF", "MP3, sound only", "M4A, sound only", "WAV, sound only", "FLAC, sound only", "Opus, sound only"};
 
     static final class Settings {
         String format = "mp4";
@@ -33,9 +33,14 @@ final class Exporter {
         /** 0 small file, 1 balanced, 2 high, 3 own bitrate. */
         int quality = 1;
         int kbps = 12000;
+        /** Sound-only files: kilobits per second. */
+        int sound = 256;
+        /** GIFs: colours, and whether to play over and over. */
+        int colors = 256;
+        boolean loop = true;
 
         boolean soundOnly() {
-            return format.equals("mp3") || format.equals("m4a") || format.equals("wav");
+            return MainActivity.indexOf(FORMATS, format) >= 6;
         }
 
         String ext() {
@@ -53,9 +58,10 @@ final class Exporter {
         long guess(Project p) {
             double s = p.total() / 1e6;
             if (format.equals("wav")) return (long) (s * 192_000);
-            if (soundOnly()) return (long) (s * (format.equals("mp3") ? 32_000 : 24_000));
-            int[] z = p.size(format.equals("gif") ? Math.min(size, 480) : size);
-            if (format.equals("gif")) return (long) (s * z[0] * z[1] * Math.min(fps, 15) * .28);
+            if (format.equals("flac")) return (long) (s * 105_000);
+            if (soundOnly()) return (long) (s * sound * 125);
+            int[] z = p.size(size);
+            if (format.equals("gif")) return (long) (s * z[0] * z[1] * fps * (colors > 128 ? .3 : colors > 64 ? .24 : .17));
             return (long) (s * (bitrate(z[0], z[1]) + 192_000) / 8);
         }
     }
@@ -95,7 +101,8 @@ final class Exporter {
                 File wav = s.format.equals("wav") ? out : new File(out.getParentFile(), "part-" + p.id + ".wav");
                 tmp = s.format.equals("wav") ? tmp : wav;
                 wav(wav, s.format.equals("wav") ? 1 : .8);
-                if (!s.format.equals("wav")) ffmpeg(wav, out, .8, s.format.equals("mp3") ? Arrays.asList("-c:a", "libmp3lame", "-b:a", "256k") : Arrays.asList("-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"));
+                if (!s.format.equals("wav")) ffmpeg(wav, out, .8, s.format.equals("mp3") ? Arrays.asList("-c:a", "libmp3lame", "-b:a", s.sound + "k") : s.format.equals("flac") ? Arrays.asList("-c:a", "flac")
+                        : s.format.equals("opus") ? Arrays.asList("-c:a", "libopus", "-b:a", Math.min(320, s.sound) + "k") : Arrays.asList("-c:a", "aac", "-b:a", s.sound + "k", "-movflags", "+faststart"));
                 return;
             }
             if (s.format.equals("mp4") || s.format.equals("hevc")) {
@@ -111,7 +118,7 @@ final class Exporter {
                     a = Arrays.asList("-c:v", "libvpx-vp9", "-b:v", String.valueOf(s.bitrate(z[0], z[1])), "-deadline", "realtime", "-cpu-used", "6", "-row-mt", "1", "-c:a", "libopus", "-b:a", "160k");
                     break;
                 }
-                case "gif": a = Arrays.asList("-an", "-filter_complex", "fps=" + Math.min(s.fps, 15) + ",split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4", "-loop", "0"); break;
+                case "gif": a = Arrays.asList("-an", "-filter_complex", "split[a][b];[a]palettegen=max_colors=" + s.colors + ":stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle", "-loop", s.loop ? "0" : "-1"); break;
                 default: a = Arrays.asList("-c", "copy");
             }
             ffmpeg(tmp, out, re ? .5 : .95, a);
@@ -187,10 +194,18 @@ final class Exporter {
         List<MediaCodecInfo> l = new ArrayList<>();
         for (MediaCodecInfo i : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos())
             if (i.isEncoder()) for (String t : i.getSupportedTypes()) if (t.equalsIgnoreCase(mime)) l.add(i);
-        for (int pass = 0; pass < 2; pass++) for (MediaCodecInfo i : l) {
+        int[] ask = z.clone();
+        for (int pass = 0; pass < 4; pass++) for (MediaCodecInfo i : l) {
             MediaCodecInfo.VideoCapabilities v = i.getCapabilitiesForType(mime).getVideoCapabilities();
+            if (pass >= 2) {                                      // some encoders only take sizes in steps of 8 or 16
+                int s = pass == 2 ? 8 : 16;
+                z[0] = Math.max(s, Math.round(ask[0] / (float) s) * s);
+                z[1] = Math.max(s, Math.round(ask[1] / (float) s) * s);
+                f.setInteger(MediaFormat.KEY_WIDTH, z[0]);
+                f.setInteger(MediaFormat.KEY_HEIGHT, z[1]);
+            }
             if (pass == 0 && !v.areSizeAndRateSupported(z[0], z[1], fps)) continue;
-            if (pass == 1 && !v.isSizeSupported(z[0], z[1])) continue;
+            if (pass >= 1 && !v.isSizeSupported(z[0], z[1])) continue;
             f.setInteger(MediaFormat.KEY_BIT_RATE, v.getBitrateRange().clamp(bitrate));
             MediaCodec m = null;
             try {
@@ -202,7 +217,7 @@ final class Exporter {
                 if (m != null) m.release();
             }
         }
-        throw new IOException("This phone can't make a " + z[0] + " × " + z[1] + " video at " + fps + " frames per second. Choose a smaller size." + (last == null ? "" : " (" + last.getMessage() + ")"));
+        throw new IOException("This phone can't make a " + ask[0] + " × " + ask[1] + " video at " + fps + " frames per second. Choose a smaller size." + (last == null ? "" : " (" + last.getMessage() + ")"));
     }
 
     private static final class Sample {
@@ -251,8 +266,8 @@ final class Exporter {
     }
 
     private void video(File f, double share, double extra) throws Exception {
-        int[] z = p.size(s.format.equals("gif") ? Math.min(s.size, 480) : s.size);
-        int fps = s.format.equals("gif") ? Math.min(s.fps, 15) : s.fps;
+        int[] z = p.size(s.size);
+        int fps = s.fps;
         long frames = Math.max(1, p.total() * fps / 1_000_000);
         Mixer mix = new Mixer(AudioReader::openOrNull);
         mix.set(p);

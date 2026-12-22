@@ -77,12 +77,37 @@ final class Projects {
                 byte[] b = new byte[(int) f.length()];
                 int at = 0, k;
                 while (at < b.length && (k = in.read(b, at, b.length - at)) > 0) at += k;
-                return Project.parse(new String(b, 0, at, StandardCharsets.UTF_8));
+                return settle(c, Project.parse(new String(b, 0, at, StandardCharsets.UTF_8)));
             } catch (IOException | JSONException | RuntimeException ignored) {
                 // try the previous save
             }
         }
         return null;
+    }
+
+    /** Android can show the same folder under another name (after moving the app, or for another user), so media is found by file name. */
+    private static Project settle(Context c, Project p) {
+        File m = media(c, p.id);
+        for (Project.Clip k : p.clips) k.path = here(m, k.path);
+        for (Project.Layer k : p.layers) {
+            k.path = here(m, k.path);
+            k.orig = here(m, k.orig);
+        }
+        for (Project.Sound k : p.sounds) k.path = here(m, k.path);
+        return p;
+    }
+
+    private static String here(File dir, String path) {
+        return path.isEmpty() ? path : new File(dir, new File(path).getName()).getAbsolutePath();
+    }
+
+    /** How many files the project needs that are gone. */
+    static int missing(Project p) {
+        Set<String> gone = new HashSet<>();
+        for (Project.Clip k : p.clips) if (!new File(k.path).isFile()) gone.add(k.path);
+        for (Project.Layer k : p.layers) if (!k.path.isEmpty() && !new File(k.path).isFile()) gone.add(k.path);
+        for (Project.Sound k : p.sounds) if (!new File(k.path).isFile()) gone.add(k.path);
+        return gone.size();
     }
 
     static void save(Context c, Project p) throws IOException {
@@ -105,11 +130,14 @@ final class Projects {
     /** Media nobody refers to any more (after deletes that can no longer be undone). */
     static void sweep(Context c, Project p) {
         Set<String> used = new HashSet<>();
-        for (Project.Clip k : p.clips) used.add(k.path);
-        for (Project.Layer k : p.layers) used.add(k.path);
-        for (Project.Sound k : p.sounds) used.add(k.path);
+        for (Project.Clip k : p.clips) used.add(new File(k.path).getName());
+        for (Project.Layer k : p.layers) {
+            used.add(new File(k.path).getName());
+            used.add(new File(k.orig).getName());
+        }
+        for (Project.Sound k : p.sounds) used.add(new File(k.path).getName());
         File[] kids = media(c, p.id).listFiles();
-        if (kids != null) for (File f : kids) if (!used.contains(f.getAbsolutePath())) Storage.deleteTree(f);
+        if (kids != null) for (File f : kids) if (!used.contains(f.getName())) Storage.deleteTree(f);
     }
 
     static Project duplicate(Context c, Project p) throws IOException {
@@ -126,10 +154,7 @@ final class Projects {
                 Storage.copy(f, new FileOutputStream(t));
             }
         }
-        String a = from.getAbsolutePath(), b = to.getAbsolutePath();
-        for (Project.Clip k : n.clips) k.path = k.path.replace(a, b);
-        for (Project.Layer k : n.layers) k.path = k.path.replace(a, b);
-        for (Project.Sound k : n.sounds) k.path = k.path.replace(a, b);
+        settle(c, n);
         if (cover(c, p.id).isFile()) Storage.copy(cover(c, p.id), new FileOutputStream(cover(c, n.id)));
         save(c, n);
         return n;
@@ -186,7 +211,7 @@ final class Projects {
         BitmapFactory.decodeFile(f.getPath(), o);
         if (o.outWidth <= 0) throw new IOException("This picture can't be read.");
         int s = 1;
-        while (Math.max(o.outWidth, o.outHeight) / (s * 2) >= 2400) s *= 2;
+        while (Math.max(o.outWidth, o.outHeight) / (s * 2) >= 4000) s *= 2;
         o.inJustDecodeBounds = false;
         o.inSampleSize = s;
         Bitmap b = BitmapFactory.decodeFile(f.getPath(), o);
@@ -206,7 +231,7 @@ final class Projects {
         } catch (IOException ignored) {
             // no orientation stored
         }
-        float k = Math.min(1, 3000f / Math.max(b.getWidth(), b.getHeight()));
+        float k = Math.min(1, 4096f / Math.max(b.getWidth(), b.getHeight()));
         m.postScale(k, k);
         b = Bitmap.createBitmap(b, 0, 0, b.getWidth(), b.getHeight(), m, true);
         try (OutputStream os = new FileOutputStream(f)) {                         // rewritten upright and at a sensible size

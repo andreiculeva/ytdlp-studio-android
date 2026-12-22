@@ -15,8 +15,10 @@ final class Stretch implements Pcm {
     private final Pcm src;
     private final double speed;
     /** Finished sound for hop number `hop`, and the tail that overlaps into the next one. */
-    private final float[] ready = new float[HOP * 2], tail = new float[HOP * 2], area = new float[(WIN + 2 * SEEK) * 2];
-    private long hop = Long.MIN_VALUE, last;
+    private float[] ready = new float[HOP * 2], past = new float[HOP * 2];
+    private final float[] tail = new float[HOP * 2], area = new float[(WIN + 2 * SEEK) * 2];
+    private long hop = Long.MIN_VALUE;
+    private boolean hasPast;
 
     Stretch(Pcm src, double speed) {
         this.src = src;
@@ -32,9 +34,10 @@ final class Stretch implements Pcm {
         int done = 0;
         while (done < frames) {
             long h = Math.floorDiv(pos + done, HOP);
-            if (h != hop) make(h);
+            boolean back = h == hop - 1 && hasPast;               // readers often overlap a little; don't lose the thread
+            if (h != hop && !back) make(h);
             int from = (int) (pos + done - h * HOP), n = Math.min(HOP - from, frames - done);
-            System.arraycopy(ready, from * 2, out, done * 2, n * 2);
+            System.arraycopy(back ? past : ready, from * 2, out, done * 2, n * 2);
             done += n;
         }
     }
@@ -42,7 +45,10 @@ final class Stretch implements Pcm {
     private void make(long h) {
         long ideal = Math.round(h * HOP * speed);
         boolean next = h == hop + 1;
-        long at = ideal;
+        float[] old = past;
+        past = ready;
+        ready = old;
+        hasPast = next;
         src.read(ideal - SEEK, area, WIN + 2 * SEEK);
         int best = SEEK;
         if (next) {
@@ -63,14 +69,12 @@ final class Stretch implements Pcm {
                     best = o;
                 }
             }
-            at = ideal - SEEK + best;
         }
         for (int i = 0; i < HOP; i++) for (int ch = 0; ch < 2; ch++) {
             float in = area[(best + i) * 2 + ch];
             ready[i * 2 + ch] = next ? tail[i * 2 + ch] * (1 - RISE[i]) + in * RISE[i] : in;
         }
         System.arraycopy(area, (best + HOP) * 2, tail, 0, HOP * 2);
-        last = at;
         hop = h;
     }
 
