@@ -115,17 +115,70 @@ tap(r"^Sign in to Instagram$")
 check("sign-in page opens", find(r"instagram\.com", 30))
 time.sleep(12)
 shot("login_page")
+tap(r"^I'm signed in$|^Reload$")
+time.sleep(5)
+if find(r"didn't load", 2):          # Instagram refuses data-centre networks; use the import path's warning instead
+    print("instagram login page refused this network", flush=True)
+    adb("shell", "input", "keyevent", "BACK")
+    BLOCKED = True
+else:
+    BLOCKED = False
+if BLOCKED:
+    if find(r"wants you to sign in", 3):
+        tap(r"^Close$")
+if not BLOCKED:
+    check("warns when not signed in", find(r"Not signed in yet", 10))
+    shot("not_signed_in")
+    tap(r"(?i)^save anyway$")
+    check("login saved and download retried", find(r"retrying|Your Instagram login|Failed|Fetching", 30))
+    time.sleep(25)
+    shot("after_retry")
+    if find(r"Technical details", 2):
+        tap(r"^Close$")
+
+# ── a complete sign-in on a public practice site (its demo account is printed on the page)
+share("https://the-internet.herokuapp.com/login")
+tap(r"Video  ·")
+check("practice link fails with advice", find(r"How to fix", 90))
+tap(r"^Clear finished$")
+for _ in range(4):
+    if find(r"herokuapp", 2) and find(r"^⋯$", 2):
+        break
+    swipe_up()
+cards = [b for t, b, _ in nodes() if "herokuapp" in t]
+dots = [b for t, b, _ in nodes() if t == "⋯" and cards and b[1] > cards[0][1]]
+if dots:
+    adb("shell", "input", "tap", str((dots[0][0] + dots[0][2]) // 2), str((dots[0][1] + dots[0][3]) // 2))
+    time.sleep(1.5)
+check("menu offers sign-in", tap(r"^Sign in to herokuapp"))
+check("practice login page shows", find(r"^Login Page$", 40))
+boxes = [b for t, b, c in nodes() if c.endswith("EditText")]
+for b, word in zip(boxes, ("tomsmith", "SuperSecretPassword\\!")):
+    adb("shell", "input", "tap", str((b[0] + b[2]) // 2), str((b[1] + b[3]) // 2))
+    time.sleep(1)
+    adb("shell", "input", "text", word)
+adb("shell", "input", "keyevent", "66")
+check("signed in on the site", find(r"Secure Area", 25))
+shot("practice_signed_in")
 tap(r"^I'm signed in$")
-check("warns when not signed in", find(r"Not signed in yet", 10))
-shot("not_signed_in")
-tap(r"(?i)^save anyway$")
-check("login saved and download retried", find(r"retrying|Your Instagram login|Failed|Fetching", 30))
-time.sleep(25)
-shot("after_retry")
-if find(r"Technical details", 2):
-    tap(r"Technical details")
-    shot("details")
-    tap(r"^Close$")
+check("app confirms sign-in", find(r"1 active|How to fix", 20))
+
+# ── do the big sites' login pages load inside the app?
+for site in ("Facebook", "X (Twitter)", "TikTok", "YouTube", "Reddit", "Vimeo", "Twitch"):
+    tap(r"^⚙  Options$|Options$", 5)
+    for _ in range(25):
+        if find(r"Sign in to a website", 0):
+            break
+        swipe_up()
+    tap(r"Sign in to a website")
+    if tap("^" + re.escape(site) + "$", 5):
+        time.sleep(14)
+        shot("login_" + re.sub(r"\W", "", site))
+        t = [t for t, _, _ in nodes() if t.strip()]
+        print("LOGINPAGE", site, "| didn't load" if any("didn't load" in x for x in t) else "| ok", t[:22], flush=True)
+    adb("shell", "am", "force-stop", PKG)
+    adb("shell", "am", "start", "-n", f"{PKG}/.MainActivity")
+    time.sleep(4)
 
 # ── download a real video, then crop it
 share("https://www.w3schools.com/html/mov_bbb.mp4")
@@ -179,9 +232,17 @@ for _ in range(25):
         break
     swipe_up()
 shot("logins")
-check("saved login listed", find(r"^Instagram$", 3))
-tap(r"^Sign out$")
+check("saved login listed", find(r"^herokuapp.com$|^Instagram$", 3))
+adb("root")
+time.sleep(4)
+jar = adb("shell", "cat", f"/data/data/{PKG}/no_backup/logins/herokuapp.com.txt")
+check("session cookie captured", "rack.session" in jar and jar.startswith("# Netscape"))
+left = adb("shell", "ls", f"/data/data/{PKG}/no_backup/work")
+check("no cookie copies left behind", ".cookies" not in left)
+while tap(r"^Sign out$", 3):
+    pass
 check("sign out works", find(r"No saved logins", 8))
+check("sign-out deletes the file", "herokuapp" not in adb("shell", "ls", f"/data/data/{PKG}/no_backup/logins"))
 
 crash = adb("logcat", "-d", "-b", "crash")
 check("no crashes", PKG not in crash)

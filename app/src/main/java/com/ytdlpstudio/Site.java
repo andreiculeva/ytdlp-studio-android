@@ -112,7 +112,7 @@ final class Site {
         c.add(new String[]{"https://" + d + "/", "." + d});
         c.add(new String[]{"https://www." + d + "/", "." + d});
         if (!host.equals(d) && !host.equals("www." + d)) c.add(new String[]{"https://" + host + "/", "." + d});
-        String start = url.startsWith("http") ? url.substring(0, url.indexOf("://") + 3) + host + "/" : "https://" + host + "/";
+        String start = url.startsWith("http") ? url : "https://" + host + "/";     // the link itself normally leads to the login
         return new Site(d, d, start, new String[]{d}, c.toArray(new String[0][]));
     }
 

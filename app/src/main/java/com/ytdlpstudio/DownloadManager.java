@@ -103,7 +103,7 @@ final class DownloadManager {
                 YoutubeDL.getInstance().init(app);
                 FFmpeg.INSTANCE.init(app);
                 String v = YoutubeDL.getInstance().versionName(app);
-                ytdlpVersion = v == null ? "bundled" : v;
+                ytdlpVersion = v == null ? "bundled" : shortVersion(v);
                 engineReady = true;
             } catch (Throwable t) {
                 engineError = "Engine failed to start: " + t.getMessage();
@@ -115,13 +115,17 @@ final class DownloadManager {
         });
     }
 
+    private static String shortVersion(String v) {
+        return v.startsWith("yt-dlp ") ? v.substring(7) : v;       // the release is named "yt-dlp 2026.12.12"
+    }
+
     void updateYtdlp(Consumer<String> done) {
         pool.execute(() -> {
             String msg;
             try {
                 YoutubeDL.UpdateStatus st = YoutubeDL.getInstance().updateYoutubeDL(app, YoutubeDL.UpdateChannel._STABLE);
                 String v = YoutubeDL.getInstance().versionName(app);
-                if (v != null) ytdlpVersion = v;
+                if (v != null) ytdlpVersion = shortVersion(v);
                 msg = st == YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE ? "yt-dlp is already up to date (" + ytdlpVersion + ")"
                         : "yt-dlp updated to " + ytdlpVersion;
             } catch (Throwable t) {

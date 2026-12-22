@@ -13,6 +13,7 @@ import android.text.TextUtils;
 import android.view.View;
 import android.webkit.CookieManager;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -28,7 +29,7 @@ import android.widget.Toast;
  * The app never sees or stores the password.
  */
 public final class LoginActivity extends Activity {
-    static final String EXTRA_SITE = "site", EXTRA_IMPORT = "import";
+    static final String EXTRA_SITE = "site", EXTRA_IMPORT = "import", EXTRA_URL = "url";
     private static final int REQ_FILE = 41;
 
     private Site site;
@@ -37,10 +38,10 @@ public final class LoginActivity extends Activity {
     private ProgressBar bar;
     private Button done, desktop;
     private String mobileUa;
-    private boolean desktopMode, googleWarned, importOnly;
+    private boolean desktopMode, googleWarned, importOnly, pageFailed;
 
     static Intent intent(Context c, Site s, boolean importFile) {
-        return new Intent(c, LoginActivity.class).putExtra(EXTRA_SITE, s.key).putExtra(EXTRA_IMPORT, importFile);
+        return new Intent(c, LoginActivity.class).putExtra(EXTRA_SITE, s.key).putExtra(EXTRA_URL, s.loginUrl).putExtra(EXTRA_IMPORT, importFile);
     }
 
     @Override
@@ -51,7 +52,9 @@ public final class LoginActivity extends Activity {
             finish();
             return;
         }
-        site = Site.byKey(key);
+        String url = getIntent().getStringExtra(EXTRA_URL);
+        Site from = Site.of(url);
+        site = from != null && from.key.equals(key) ? from : Site.byKey(key);
         importOnly = getIntent().getBooleanExtra(EXTRA_IMPORT, false);
         if (importOnly) {
             setContentView(new View(this));
@@ -139,7 +142,15 @@ public final class LoginActivity extends Activity {
 
             @Override
             public void onPageStarted(WebView v, String url, Bitmap icon) {
+                pageFailed = false;
                 showHost(url);
+            }
+
+            @Override
+            public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
+                if (!r.isForMainFrame()) return;
+                pageFailed = true;
+                refresh();
             }
 
             @Override
@@ -168,7 +179,10 @@ public final class LoginActivity extends Activity {
         Button file = Ui.button(this, "Use cookies.txt", false);
         file.setOnClickListener(v -> explainImport());
         done = Ui.button(this, "I'm signed in", true);
-        done.setOnClickListener(v -> save(false));
+        done.setOnClickListener(v -> {
+            if (pageFailed) web.reload();
+            else save(false);
+        });
         acts.addView(file, Ui.margins(Ui.lp(0, Ui.WRAP, 1), this, 0, 0, 8, 0));
         acts.addView(done, Ui.lp(0, Ui.WRAP, 1));
         bottom.addView(acts, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), this, 0, 8, 0, 0));
@@ -184,6 +198,12 @@ public final class LoginActivity extends Activity {
     }
 
     private void refresh() {
+        if (pageFailed) {
+            hint.setText(site.name + "'s sign-in page didn't load. Check your connection, or switch between Wi-Fi and mobile data, then reload.");
+            hint.setTextColor(Ui.AMBER);
+            done.setText("Reload");
+            return;
+        }
         Boolean in = Accounts.webViewSignedIn(site);
         if (Boolean.TRUE.equals(in)) {
             hint.setText("✓ You're signed in. Tap Save login to use it for downloads.");
