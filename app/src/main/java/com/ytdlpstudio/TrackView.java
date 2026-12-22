@@ -101,6 +101,7 @@ final class TrackView extends View {
             }
         });
         pinch.setQuickScaleEnabled(false);
+        Ui.ownEdges(this);
         setContentDescription("Timeline");
     }
 

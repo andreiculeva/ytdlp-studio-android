@@ -102,9 +102,14 @@ for n in ("Filters", "Adjust", "Colours", "Curves", "Canvas", "Collage"):
         tap(r"^Blue tones$", 3)
     if n == "Curves":
         c = box("Curve")
+        print("curve box", c, flush=True)
         if c:
             swipe(c[0] + (c[2] - c[0]) * .73, c[1] + (c[3] - c[1]) * .3, c[0] + (c[2] - c[0]) * .73, c[1] + (c[3] - c[1]) * .12)
     shot(f"photo_{n.lower()}")
+    if n == "Curves":
+        c = box("Curve")
+        touch(c[0] + (c[2] - c[0]) * .5, c[1] + (c[3] - c[1]) * .3)
+        shot("photo_curves_2")
     tap(rf"^Apply {n.lower()}$")
 st = box("Preview")
 touch((st[0] + st[2]) / 2, (st[1] + st[3]) / 2)
@@ -120,11 +125,15 @@ for _ in range(20):
     if not any("Looking" in x or "Getting" in x for x in t):
         break
     time.sleep(4)
+if find(r"still downloading", 1):
+    time.sleep(60)
+    tap(r"^Find the subject$")
+    time.sleep(70)
 print("cut-out says:", [t for t, _, _ in nodes() if len(t) > 25], flush=True)
 shot("cut_subject")
 v = box("Picture")
 cx, cy = (v[0] + v[2]) / 2, (v[1] + v[3]) / 2
-swipe(v[0] + 60, cy - 100, v[2] - 60, cy - 100, 900)
+swipe(v[0] + 40, cy - 100, v[2] - 40, cy - 100, 900)
 shot("cut_brushed")
 tap(r"^Wand$")
 touch(cx, cy + 120)
@@ -218,8 +227,9 @@ if f:
         check(f"sound: {name} {hz:.0f} Hz", abs(hz - want) < 14)
 
     def level(t, ch):
-        o = subprocess.run(["ffmpeg", "-hide_banner", "-ss", str(t), "-t", ".3", "-i", f, "-af", f"pan=mono|c0=c{ch},volumedetect", "-f", "null", "-"], capture_output=True, text=True).stderr
-        return float(re.search(r"mean_volume: (-?[\d.]+)", o).group(1))
+        d = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(t), "-t", ".3", "-i", f, "-ac", "2", "-f", "s16le", "-"], capture_output=True).stdout
+        v = struct.unpack(f"<{len(d) // 2}h", d)[ch::2]
+        return 20 * math.log10(max(1, math.sqrt(sum(x * x for x in v) / max(1, len(v)))) / 32768)
     check(f"balance {level(4.5, 0):.0f} / {level(4.5, 1):.0f} dB", level(4.5, 0) > level(4.5, 1) + 30)
     check(f"fade in {level(6.2, 0):.0f} / {level(7.1, 0):.0f} dB", level(6.2, 0) < level(7.1, 0) - 8 and level(7.85, 0) < level(7.1, 0) - 8)
 tool("Edit")

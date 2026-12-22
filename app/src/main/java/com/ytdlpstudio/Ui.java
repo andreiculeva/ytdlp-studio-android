@@ -224,6 +224,14 @@ final class Ui {
         return a;
     }
 
+    /** Drags that start at the edge of this view belong to it, not to the phone's Back gesture. */
+    static void ownEdges(View v) {
+        if (Build.VERSION.SDK_INT >= 29) v.addOnLayoutChangeListener((x, l, t, r, b, ol, ot, or, ob) -> {
+            int h = b - t, most = dp(v.getContext(), 200), top = Math.max(0, (h - most) / 2);
+            v.setSystemGestureExclusionRects(java.util.Collections.singletonList(new android.graphics.Rect(0, top, r - l, Math.min(h, top + most))));
+        });
+    }
+
     static void tick(View v) {
         v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
     }

@@ -108,6 +108,7 @@ final class BrushView extends View {
         red.setColor(0x99FF4438);
         ghost.setAlpha(70);
         ring.setStyle(Paint.Style.STROKE);
+        Ui.ownEdges(this);
         setContentDescription("Picture");
     }
 

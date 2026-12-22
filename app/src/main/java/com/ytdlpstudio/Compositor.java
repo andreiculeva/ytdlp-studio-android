@@ -452,6 +452,7 @@ final class Compositor {
         Pic g = pics.get(k);
         if (g == null) {
             int[] px = Filters.curve(v);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE2);                 // making a texture binds it: keep it off the picture's slot
             g = load(k, Bitmap.createBitmap(px, 256, 1, Bitmap.Config.ARGB_8888));
         }
         g.used = SystemClock.uptimeMillis();

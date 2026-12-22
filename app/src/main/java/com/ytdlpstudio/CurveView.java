@@ -24,6 +24,7 @@ final class CurveView extends View {
         this.begin = begin;
         this.moved = moved;
         d = Ui.dp(c, 100) / 100f;
+        Ui.ownEdges(this);
         setContentDescription("Curve");
     }
 

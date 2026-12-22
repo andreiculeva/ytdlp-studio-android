@@ -158,11 +158,16 @@ final class BrushDialog {
             view.invalidate();
             sync();
         };
-        Cutter.run(a, s, hint::setText, (m, w, h) -> {
+        Cutter.run(a, s, t -> {                                  // a download: painting by hand works meanwhile
+            end.run();
+            hint.setText(t);
+        }, (m, w, h) -> {
+            if (!dlg.isShowing()) return;
             end.run();
             view.subject(m, w, h);
             hint.setText("Fix the edges with Erase and Restore if needed.");
         }, e -> {
+            if (!dlg.isShowing()) return;
             end.run();
             if (e == null) {
                 view.plainBackground();

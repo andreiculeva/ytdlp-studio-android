@@ -704,7 +704,10 @@ public final class StudioActivity extends Activity implements TrackView.Host, St
         boolean any = any();
         blank.setVisibility(any ? View.GONE : View.VISIBLE);
         if (!audio()) surface.setVisibility(any ? View.VISIBLE : View.INVISIBLE);
-        if (photo()) layers.fill();
+        if (photo()) {
+            layers.fill();
+            layers.setVisibility(any ? View.VISIBLE : View.INVISIBLE);
+        }
         stageBox.requestLayout();
         for (ImageView v : new ImageView[]{undoBtn, redoBtn}) {
             boolean on = !(v == undoBtn ? undo : redo).isEmpty();
@@ -771,6 +774,7 @@ public final class StudioActivity extends Activity implements TrackView.Host, St
         Project.Sound s = sound();
         String want = photo() ? "photo" + (l != null ? l.kind + l.hidden : any()) : audio() && s == null ? "audio" + any() : c != null ? "clip" + c.image + (c.vol == 0) + c.fill + c.hasAudio : l != null ? l.kind : s != null ? "sound" : p.clips.isEmpty() ? "empty" : "root";
         back.setVisibility(c != null || l != null || s != null ? View.VISIBLE : View.GONE);
+        tools.setPadding(back.getVisibility() == View.VISIBLE ? 0 : dp(8), 0, dp(8), 0);
         if (want.equals(shown)) return;
         boolean slide = !shown.equals("-") && !want.startsWith("clip") || !shown.startsWith("clip");
         shown = want;

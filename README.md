@@ -20,9 +20,24 @@ Native Android version of the desktop yt-dlp Studio. yt-dlp, Python and FFmpeg r
 - **Sign in to websites** (Instagram, Facebook, X, TikTok, YouTube, Reddit and others) on their own login page inside the app,
   or import a cookies.txt. Manage saved logins in Options → Website logins
 - **Crop videos** to 9:16, 1:1, 4:5, 16:9, a custom shape or an exact pixel size, with a live preview
-- **Edit and convert**: convert local files (MP4 → MP3, MKV → MP4, video → GIF…), trim, cut out a section,
-  lossless fast cut, fades, volume, loudness normalisation, speed, resize, rotate, frame rate, mute,
-  tags and cover art — also from the gallery's Share menu or tapping a finished download
+- **Convert files**: many at once (MP4 → MP3, MKV → MP4…), trim, cut out a section, lossless fast cut, speed,
+  resize, tags and cover art
+
+### Editor (tab at the bottom right)
+- **Video**: several tracks, split, trim, cut to the playhead, reorder, speed 0.1–8× with natural pitch, reverse, freeze,
+  14 transitions, 21 filters, adjustments, colour mixer, curves, crop, turn, canvas shapes, blurred or coloured background,
+  text with 12 fonts and animations, shapes, drawings, picture-in-picture, green screen, blend modes, voice recording.
+  Exports MP4, H.265, MOV, MKV, WebM, GIF or sound only, 480p to 4K, 24–60 fps, own bitrate
+- **Photo**: layers with real transparency, hide / lock / reorder, 14 blend modes, cut-out (automatic, brush, wand, outline),
+  object removal, blur and pixelate brushes, drawing, text, shapes, collages, filters, adjustments, colour mixer, curves,
+  corners, borders, shadows, exact canvas size, transparent or coloured background. Exports PNG (keeps transparency), JPG, WebP
+- **Sound**: several tracks, split, trim, fades, volume, speed, pitch, equaliser, echo, left/right, noise removal,
+  volume levelling, reverse, recording. Exports MP3, M4A, WAV, FLAC, Opus
+- **Video to GIF**: size, frames per second, colours, loop
+- Projects are saved as you work. Tablets show the controls beside the timeline instead of in separate screens
+
+Everything is processed on the phone. Automatic cut-out uses Google's ML Kit: its model is downloaded once through
+Google Play services, and photos are not uploaded. Phones without Play services get a simpler background remover.
 
 ## Building the APK
 
@@ -37,8 +52,9 @@ Native Android version of the desktop yt-dlp Studio. yt-dlp, Python and FFmpeg r
 3. APKs are in `app/build/outputs/apk/release/` (or `debug/`).
 
 ## Testing
-Push to the `ui-test` branch (or run "Test on emulator" by hand) and GitHub drives the app on an Android 14 emulator.
-Screenshots land on the `ui-test-results` branch.
+Push to the `ui-test` branch and GitHub drives the app on an Android 14 emulator: the downloader (`ci/ui_test.py`),
+the video editor (`ci/studio_test.py`) and the photo and sound editors (`ci/photo_test.py`), measuring the exported files.
+Screenshots land on the `ui-test-results`, `studio-results` and `photo-results` branches.
 
 ## Installing on the phone
 Copy the APK to the phone, open it and allow "Install unknown apps" for your file manager/browser when asked.
