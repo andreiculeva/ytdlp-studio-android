@@ -107,6 +107,7 @@
         <!-- A sticker pack. Sharing pictures or videos here makes stickers of them -->
         <activity
             android:name=".PackActivity"
+            android:launchMode="singleTop"
             android:exported="true"
             android:label="Make stickers"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"

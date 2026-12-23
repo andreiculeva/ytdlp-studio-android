@@ -63,6 +63,21 @@ public final class PackActivity extends Activity {
         } else finish();
     }
 
+    /** Another pack, or more pictures shared from another app, while this page is already open. */
+    @Override
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        setIntent(i);
+        String id = i.getStringExtra(EXTRA_PACK);
+        Stickers.Pack n = id == null ? null : Stickers.load(this, id);
+        if (n != null) p = n;
+        if (p == null) return;
+        fill();
+        List<Uri> in = incoming(i);
+        if (!in.isEmpty()) files(in);
+        else if (i.getBooleanExtra(EXTRA_ADD, false)) page.post(this::addSheet);
+    }
+
     @Override
     protected void onSaveInstanceState(Bundle b) {
         super.onSaveInstanceState(b);
@@ -313,6 +328,7 @@ public final class PackActivity extends Activity {
 
     /** Makes one sticker of each file. */
     private void several(List<Uri> l) {
+        Stickers.Pack p = this.p;                                    // the page may move on to another pack meanwhile
         StickerSheet.options(this, l.size() == 1 ? "New sticker" : l.size() + " new stickers", null, -1, 0, true, p, true, Collections.singletonList("🙂"), (o, start, len, emoji, pack) ->
                 Work.told(this, l.size() == 1 ? "Making the sticker" : "Making " + l.size() + " stickers", (progress, stop, say) -> {
                     Batch b = new Batch();
