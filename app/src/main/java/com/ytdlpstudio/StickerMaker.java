@@ -354,7 +354,7 @@ final class StickerMaker {
                 q = guess(pool, f, parts, limit);
                 boolean few = parts.size() / seconds < 9.5 || parts.size() < 6;
                 if (q >= want || few && q >= 8) break;
-                step *= 1.25;
+                step *= 1.12;
                 List<Part> less = parts(f, src, step);
                 if (less.size() < 2) break;
                 parts = less;
