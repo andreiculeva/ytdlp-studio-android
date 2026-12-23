@@ -583,6 +583,8 @@ final class PhotoTools {
         float[] k = {1};
         Project p = p();
         Sheet t = new Sheet(s).title("Export photo");
+        t.item(R.drawable.ic_sticker, "Make a WhatsApp sticker", null, s::stickerSheet);
+        t.divider();
         LinearLayout box = Ui.column(s), quality = Ui.column(s);
         TextView info = Ui.text(s, "", 14, Ui.MUTED, false);
         Runnable show = () -> {

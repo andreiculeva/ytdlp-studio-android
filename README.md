@@ -23,6 +23,13 @@ Native Android version of the desktop yt-dlp Studio. yt-dlp, Python and FFmpeg r
 - **Convert files**: many at once (MP4 → MP3, MKV → MP4…), trim, cut out a section, lossless fast cut, speed,
   resize, tags and cover art
 
+### Stickers
+- Make WhatsApp stickers from photos, videos, GIFs, words or whole editor projects, one at a time or many at once
+- Moving stickers can keep the video's sound (WhatsApp 2.26.48.10 or newer), or take one from a song or a recording
+- Cut out the subject, white edge, square / rounded / circle; each sticker is packed as sharply as WhatsApp's 500 KB allows
+- Packs: reorder by dragging, emoji, descriptions, pack picture, move or copy between packs, edit again, save and open
+  `.wastickers` files. "Add to WhatsApp" adds the pack directly; later changes follow by themselves
+
 ### Editor (tab at the bottom right)
 - **Video**: several tracks, split, trim, cut to the playhead, reorder, speed 0.1–8× with natural pitch, reverse, freeze,
   14 transitions, 21 filters, adjustments, colour mixer, curves, crop, turn, canvas shapes, blurred or coloured background,
@@ -53,8 +60,8 @@ Google Play services, and photos are not uploaded. Phones without Play services 
 
 ## Testing
 Push to the `ui-test` branch and GitHub drives the app on an Android 14 emulator: the downloader (`ci/ui_test.py`),
-the video editor (`ci/studio_test.py`) and the photo and sound editors (`ci/photo_test.py`), measuring the exported files.
-Screenshots land on the `ui-test-results`, `studio-results` and `photo-results` branches.
+the video editor (`ci/studio_test.py`) the photo and sound editors (`ci/photo_test.py`) and stickers (`ci/sticker_test.py`, with a small stand-in for WhatsApp), measuring the exported files.
+Screenshots land on the `ui-test-results`, `studio-results`, `photo-results` and `sticker-results` branches.
 
 ## Installing on the phone
 Copy the APK to the phone, open it and allow "Install unknown apps" for your file manager/browser when asked.

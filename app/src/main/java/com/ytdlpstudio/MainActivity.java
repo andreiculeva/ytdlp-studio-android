@@ -70,7 +70,7 @@ public final class MainActivity extends OptionsHost implements DownloadManager.L
         accentShown = Ui.ACCENT;
         openAtStart = b == null ? "" : b.getString("open", "");
         setContentView(shell(buildUi()));
-        tab(b != null && b.getBoolean("editor"));
+        tab(b == null ? 0 : b.getInt("tab"));
         askPermissions();
         lastCrash();
         handleIntent(getIntent());
@@ -83,7 +83,7 @@ public final class MainActivity extends OptionsHost implements DownloadManager.L
     protected void onSaveInstanceState(Bundle b) {
         super.onSaveInstanceState(b);
         b.putString("open", openOptions());
-        b.putBoolean("editor", editing);
+        b.putInt("tab", tab);
     }
 
     @Override
@@ -94,7 +94,7 @@ public final class MainActivity extends OptionsHost implements DownloadManager.L
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        if (Intent.ACTION_SEND.equals(intent.getAction())) tab(false);
+        if (Intent.ACTION_SEND.equals(intent.getAction())) tab(0);
         handleIntent(intent);
     }
 
@@ -109,38 +109,35 @@ public final class MainActivity extends OptionsHost implements DownloadManager.L
         mgr.addListener(this);
         syncControls();
         onChanged();
-        if (editing) studio.refresh();
+        if (tab == 1) stickers.refresh();
+        if (tab == 2) studio.refresh();
     }
 
     // ───────────────────────────────────────────── the two tabs
-    private View downloads, editorPage, tabs;
+    private View downloads, tabs;
+    private final View[] pages = new View[3];
+    private StickerHome stickers;
     private EditorHome studio;
-    private final View[] tabBtn = new View[2];
-    private boolean editing;
+    private final View[] tabBtn = new View[3];
+    private int tab;
 
-    /** Downloads and Editor, with a bar at the bottom to switch. */
+    /** Downloads, Stickers and Editor, with a bar at the bottom to switch. */
     private View shell(View home) {
         downloads = home;
-        android.widget.FrameLayout pages = new android.widget.FrameLayout(this);
-        pages.addView(home);
-        LinearLayout e = Ui.column(this);
-        e.setBackgroundColor(Ui.BG);
-        LinearLayout bar = Ui.row(this);
-        bar.setPadding(dp(20), dp(6), dp(8), dp(6));
-        bar.setMinimumHeight(dp(58));
-        bar.addView(Ui.text(this, "Editor", 27, Ui.FG, true));
-        e.addView(bar);
+        android.widget.FrameLayout all = new android.widget.FrameLayout(this);
+        stickers = new StickerHome(this);
         studio = new EditorHome(this);
-        e.addView(studio, Ui.lp(Ui.MATCH, 0, 1));
-        editorPage = e;
-        pages.addView(e);
+        pages[0] = home;
+        pages[1] = titled("Stickers", stickers);
+        pages[2] = titled("Editor", studio);
+        for (View v : pages) all.addView(v);
         LinearLayout nav = Ui.row(this);
         nav.setBackgroundColor(Ui.SURFACE);
         nav.setGravity(Gravity.CENTER);
         nav.setPadding(dp(12), dp(7), dp(12), dp(7));
-        String[] names = {"Downloads", "Editor"};
-        int[] icons = {R.drawable.ic_download, R.drawable.ic_scissors};
-        for (int i = 0; i < 2; i++) {
+        String[] names = {"Downloads", "Stickers", "Editor"};
+        int[] icons = {R.drawable.ic_download, R.drawable.ic_sticker, R.drawable.ic_scissors};
+        for (int i = 0; i < 3; i++) {
             int n = i;
             LinearLayout t = Ui.column(this);
             t.setGravity(Gravity.CENTER);
@@ -152,15 +149,15 @@ public final class MainActivity extends OptionsHost implements DownloadManager.L
             Ui.press(t);
             t.setOnClickListener(v -> {
                 Ui.tick(v);
-                tab(n == 1);
+                tab(n);
             });
             tabBtn[i] = t;
-            nav.addView(t, panes ? Ui.lp(dp(200), dp(50)) : Ui.lp(0, dp(50), 1));
+            nav.addView(t, panes ? Ui.lp(dp(172), dp(50)) : Ui.lp(0, dp(50), 1));
         }
         tabs = nav;
         LinearLayout root = Ui.column(this);
         root.setBackgroundColor(Ui.SURFACE);
-        root.addView(pages, Ui.lp(Ui.MATCH, 0, 1));
+        root.addView(all, Ui.lp(Ui.MATCH, 0, 1));
         root.addView(nav, Ui.lp(Ui.MATCH, Ui.WRAP));
         root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {              // the keyboard needs the room more
             boolean keys = getResources().getDisplayMetrics().heightPixels - (b - t) > dp(180) && urlBox.hasFocus();
@@ -170,34 +167,47 @@ public final class MainActivity extends OptionsHost implements DownloadManager.L
         return root;
     }
 
-    private void tab(boolean editor) {
-        boolean slide = editing != editor;
-        editing = editor;
-        if (editor) {
+    private View titled(String name, View page) {
+        LinearLayout e = Ui.column(this);
+        e.setBackgroundColor(Ui.BG);
+        LinearLayout bar = Ui.row(this);
+        bar.setPadding(dp(20), dp(6), dp(8), dp(6));
+        bar.setMinimumHeight(dp(58));
+        bar.addView(Ui.text(this, name, 27, Ui.FG, true));
+        e.addView(bar);
+        e.addView(page, Ui.lp(Ui.MATCH, 0, 1));
+        return e;
+    }
+
+    private void tab(int n) {
+        boolean slide = tab != n;
+        tab = n;
+        if (n > 0) {
             hideKeyboard();
             Snack.flush();
-            if (resumed || slide) studio.refresh();
+            if (resumed || slide) {
+                if (n == 1) stickers.refresh();
+                else studio.refresh();
+            }
         }
-        View in = editor ? editorPage : downloads;
-        (editor ? downloads : editorPage).setVisibility(View.GONE);
-        in.setVisibility(View.VISIBLE);
-        if (slide) {
-            in.setAlpha(.4f);
-            in.animate().alpha(1).setDuration(150).start();
-        }
-        for (int i = 0; i < 2; i++) {
-            boolean on = (i == 1) == editor;
+        for (int i = 0; i < 3; i++) {
+            boolean on = i == n;
+            pages[i].setVisibility(on ? View.VISIBLE : View.GONE);
             tabBtn[i].setSelected(on);
             tabBtn[i].setBackground(Ui.ripple(this, on ? Ui.RAISED : 0, 14));
             LinearLayout t = (LinearLayout) tabBtn[i];
             ((ImageView) t.getChildAt(0)).setImageTintList(ColorStateList.valueOf(on ? Ui.ACCENT : Ui.MUTED));
             ((TextView) t.getChildAt(1)).setTextColor(on ? Ui.FG : Ui.MUTED);
         }
+        if (slide) {
+            pages[n].setAlpha(.4f);
+            pages[n].animate().alpha(1).setDuration(150).start();
+        }
     }
 
     @Override
     public void onBackPressed() {
-        if (editing) tab(false);
+        if (tab > 0) tab(0);
         else super.onBackPressed();
     }
 
@@ -821,6 +831,13 @@ public final class MainActivity extends OptionsHost implements DownloadManager.L
             if (again != null) Inspect.show(this, again);
             return;
         }
+        if (req == StickerHome.REQ_IMPORT && res == RESULT_OK && data != null && data.getData() != null) {
+            PackActivity.importPacks(this, java.util.Collections.singletonList(data.getData()), made -> {
+                stickers.refresh();
+                startActivity(new Intent(this, PackActivity.class).putExtra(PackActivity.EXTRA_PACK, made.get(0).id));
+            });
+            return;
+        }
         if (req == REQ_TREE && res == RESULT_OK && data != null && data.getData() != null) {
             Uri uri = data.getData();
             try {
@@ -864,14 +881,21 @@ public final class MainActivity extends OptionsHost implements DownloadManager.L
         Sheet.choose(this, "Open a file", names, null, -1, i -> view(outs.get(i)));
     }
 
-    private void studio(Job j) {
+    private static boolean video(Job j) {
+        synchronized (j.outputs) {
+            for (String[] o : j.outputs) if (o.length > 2 && o[2].startsWith("video")) return true;
+        }
+        return false;
+    }
+
+    private void studio(Job j, boolean sticker) {
         if (!there(j)) return;
         ArrayList<String> uris = new ArrayList<>();
         synchronized (j.outputs) {
             for (String[] o : j.outputs) if (o.length > 2 && o[2].startsWith("video")) uris.add(o[1]);
         }
         if (uris.isEmpty()) editOutputs(j);              // songs go to the converter
-        else startActivity(new Intent(this, StudioActivity.class).putStringArrayListExtra(StudioActivity.EXTRA_URIS, uris));
+        else startActivity(new Intent(this, StudioActivity.class).putStringArrayListExtra(StudioActivity.EXTRA_URIS, uris).putExtra(StudioActivity.EXTRA_STICKER, sticker ? "" : null));
     }
 
     private void editOutputs(Job j) {
@@ -937,7 +961,8 @@ public final class MainActivity extends OptionsHost implements DownloadManager.L
         if (files) {
             s.item(R.drawable.ic_square_play, "Open", null, () -> openOutput(j));
             s.item(R.drawable.ic_share_2, "Share", null, () -> shareOutput(j));
-            s.item(R.drawable.ic_scissors, "Edit video", "Cut, combine, add text and music", () -> studio(j));
+            s.item(R.drawable.ic_scissors, "Edit video", "Cut, combine, add text and music", () -> studio(j, false));
+        if (video(j)) s.item(R.drawable.ic_sticker, "Make a sticker", "For WhatsApp, with sound if you like", () -> studio(j, true));
             s.item(R.drawable.ic_refresh_cw, "Convert or tag", "To MP3, MP4, GIF and more", () -> editOutputs(j));
             s.divider();
         }

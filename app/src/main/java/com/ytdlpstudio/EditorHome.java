@@ -36,8 +36,9 @@ final class EditorHome extends ScrollView {
                 start(R.drawable.ic_image, "Edit photo", "Layers, cut-outs, collage", Ui.SURFACE, Ui.FG, () -> studio("photo", false)),
                 start(R.drawable.ic_audio_lines, "Edit sound", "Trim, fade, mix, record", Ui.SURFACE, Ui.FG, () -> studio("audio", false)),
                 start(R.drawable.ic_image_play, "Video to GIF", "Loop the best moment", Ui.SURFACE, Ui.FG, () -> studio("video", true)),
-                start(R.drawable.ic_refresh_cw, "Convert files", "Many at once, to MP3, MP4 and more", Ui.SURFACE, Ui.FG, () -> a.startActivity(new Intent(a, EditorActivity.class)))};
-        int w = getResources().getConfiguration().screenWidthDp, n = w >= 840 ? 5 : w >= 600 ? 3 : 2;
+                start(R.drawable.ic_sticker, "Make a sticker", "For WhatsApp, with sound", Ui.SURFACE, Ui.FG, () -> StickerHome.first(a)),
+                start(R.drawable.ic_refresh_cw, "Convert files", "Many at once, to MP3, MP4…", Ui.SURFACE, Ui.FG, () -> a.startActivity(new Intent(a, EditorActivity.class)))};
+        int w = getResources().getConfiguration().screenWidthDp, n = w >= 1000 ? 6 : w >= 600 ? 3 : 2;
         LinearLayout row = null;
         for (int i = 0; i < all.length; i++) {
             if (i % n == 0) {

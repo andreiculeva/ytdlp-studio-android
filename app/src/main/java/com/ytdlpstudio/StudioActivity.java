@@ -53,6 +53,8 @@ import java.util.function.DoubleConsumer;
 /** The video editor. */
 public final class StudioActivity extends Activity implements TrackView.Host, StageView.Host, Player.Listener {
     static final String EXTRA_PROJECT = "project", EXTRA_URIS = "uris", EXTRA_KIND = "kind", EXTRA_GIF = "gif";
+    /** Making a sticker for this pack (its id), starting with just words, or making an existing sticker again. */
+    static final String EXTRA_STICKER = "sticker", EXTRA_WORDS = "words", EXTRA_REPLACE = "replace";
     private static final int REQ_MEDIA = 51, REQ_SOUND = 52, REQ_MIC = 53;
     private static final int CLIPS = 0, LAYER = 1, REPLACE = 2, COLLAGE = 4;
 
@@ -80,6 +82,7 @@ public final class StudioActivity extends Activity implements TrackView.Host, St
     private final PhotoTools photos = new PhotoTools(this);
     private final SoundTools sounds = new SoundTools(this);
     private boolean gif;
+    private String sticker, replace;
     private View blank, transport, back;
     private TextView now, all, title;
     private ImageView play, undoBtn, redoBtn, expand;
@@ -101,10 +104,13 @@ public final class StudioActivity extends Activity implements TrackView.Host, St
             p = new Project();
             String from = getIntent().getComponent() == null ? "" : getIntent().getComponent().getClassName(), k = getIntent().getStringExtra(EXTRA_KIND);
             p.kind = k != null ? k : from.endsWith("PhotoEdit") ? "photo" : from.endsWith("SoundEdit") ? "audio" : "video";
-            p.clear = photo();
-            p.name = (photo() ? "Photo " : audio() ? "Sound " : "Video ") + new java.text.SimpleDateFormat("d MMM", java.util.Locale.getDefault()).format(new java.util.Date());
+            sticker = getIntent().getStringExtra(EXTRA_STICKER);
+            p.clear = photo() || sticker != null;                 // around a sticker there's nothing
+            p.name = (sticker != null ? "Sticker " : photo() ? "Photo " : audio() ? "Sound " : "Video ") + new java.text.SimpleDateFormat("d MMM", java.util.Locale.getDefault()).format(new java.util.Date());
         } else Projects.sweep(this, p);
         gif = getIntent().getBooleanExtra(EXTRA_GIF, false);
+        sticker = getIntent().getStringExtra(EXTRA_STICKER);
+        replace = getIntent().getStringExtra(EXTRA_REPLACE);
         strips = new Strips(this, dp(60), () -> {
             track.invalidate();
             layers.fill();
@@ -119,6 +125,11 @@ public final class StudioActivity extends Activity implements TrackView.Host, St
         if (b == null) {
             List<Uri> uris = incoming(getIntent());
             if (!uris.isEmpty()) bring(uris, audio() ? SOUND_AS : CLIPS, true);
+            else if (fresh && getIntent().getBooleanExtra(EXTRA_WORDS, false)) {
+                p.pw = p.ph = 1000;
+                refresh();
+                root.post(() -> addText(1.9f));
+            }
         }
         int gone = Projects.missing(p);
         if (gone > 0) new Sheet(this).title(gone == 1 ? "One file is missing" : gone + " files are missing").message("They were removed from the phone's storage, so those parts stay empty. The rest of the project works as usual.").show();
@@ -337,8 +348,11 @@ public final class StudioActivity extends Activity implements TrackView.Host, St
         redoBtn = Ui.iconButton(this, R.drawable.ic_redo_2, "Redo");
         redoBtn.setOnClickListener(v -> step(redo, undo));
         header.addView(redoBtn);
-        export = new Btn(this, "Export", 0, Btn.PRIMARY).small();
-        export.setOnClickListener(v -> exportSheet());
+        export = new Btn(this, getIntent().getStringExtra(EXTRA_STICKER) != null ? "Sticker" : "Export", 0, Btn.PRIMARY).small();
+        export.setOnClickListener(v -> {
+            if (sticker != null) stickerSheet();
+            else exportSheet();
+        });
         header.addView(export, Ui.margins(Ui.lp(Ui.WRAP, dp(40)), this, 8, 0, 0, 0));
         root.addView(header);
 
@@ -1839,55 +1853,9 @@ public final class StudioActivity extends Activity implements TrackView.Host, St
     }
 
     // ───────────────────────────────────────────── slow work with a progress sheet
-    interface Job<T> {
-        T run(DoubleConsumer progress, BooleanSupplier stop) throws Exception;
-    }
-
-    <T> void work(String name, Job<T> job, Consumer<T> done) {
+    <T> void work(String name, Work.Job<T> job, Consumer<T> done) {
         player.pause();
-        boolean[] stop = {false};
-        Sheet s = new Sheet(this).title(name);
-        ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        bar.setProgressTintList(ColorStateList.valueOf(Ui.ACCENT));
-        bar.setIndeterminateTintList(ColorStateList.valueOf(Ui.ACCENT));
-        bar.setProgressBackgroundTintList(ColorStateList.valueOf(Ui.LINE));
-        bar.setMax(1000);
-        bar.setIndeterminate(true);
-        s.add(bar);
-        s.button("Cancel", 0, Btn.TONAL, null);
-        s.onCancel(() -> stop[0] = true);
-        s.show();
-        new Thread(() -> {
-            T r = null;
-            String err = null;
-            try {
-                r = job.run(x -> main.post(() -> {
-                    bar.setIndeterminate(false);
-                    bar.setProgress((int) (x * 1000), true);
-                }), () -> stop[0]);
-            } catch (Exporter.Stopped e) {
-                err = "";
-            } catch (OutOfMemoryError e) {
-                err = "The phone ran out of memory for this.";
-            } catch (Exception e) {
-                String m = String.valueOf(e.getMessage());
-                err = m.contains("ENOSPC") ? "The phone is full. Free some space and try again." : m;
-            }
-            T ok = r;
-            String bad = err;
-            main.post(() -> {
-                if (isDestroyed()) return;
-                if (stop[0]) return;
-                s.close(() -> {
-                    if (bad == null) done.accept(ok);
-                    else if (!bad.isEmpty()) {
-                        Sheet q = new Sheet(this).title("That didn't work").message(bad);
-                        q.button("OK", 0, Btn.PRIMARY, null);
-                        q.show();
-                    }
-                });
-            });
-        }, "studio work").start();
+        Work.run(this, name, job, done);
     }
 
     // ───────────────────────────────────────────── adding media
@@ -2303,9 +2271,14 @@ public final class StudioActivity extends Activity implements TrackView.Host, St
 
     // ───────────────────────────────────────────── text & shapes
     private void addText() {
+        addText(1);
+    }
+
+    private void addText(float scale) {
         writeText("", s -> {
             if (s.isEmpty()) return;
             Project.Layer l = new Project.Layer();
+            l.scale = scale;
             l.text = s;
             time(l);
             for (int i = p.layers.size() - 1; i >= 0; i--) if (p.layers.get(i).kind.equals("text")) {      // keep the look of the last one
@@ -2417,6 +2390,66 @@ public final class StudioActivity extends Activity implements TrackView.Host, St
     }
 
     // ───────────────────────────────────────────── export
+    // ───────────────────────────────────────────── stickers
+    private boolean hasSound() {
+        if (photo()) return false;
+        for (Project.Clip k : p.clips) if (k.hasAudio) return true;
+        for (Project.Layer k : p.layers) if (k.kind.equals("video") && k.hasAudio) return true;
+        return !p.sounds.isEmpty();
+    }
+
+    /** Turns what's on screen into a sticker. */
+    void stickerSheet() {
+        if (panelOpen) closePanel(true);
+        player.pause();
+        if (!any()) return;
+        double a = p.aspect();
+        int side = 512, w = (int) Math.round(a >= 1 ? side : side * a), h = (int) Math.round(a >= 1 ? side / a : side);
+        Stickers.Pack pack = StickerSheet.usual(this, sticker);
+        Stickers.Sticker old = replace == null || pack == null ? null : pack.sticker(replace);
+        player.snapshot(Math.max(2, w), Math.max(2, h), b -> StickerSheet.options(this, old == null ? "New sticker" : "Make it again", b, photo() ? 0 : p.total(), time(), hasSound(), pack, old != null,
+                old == null ? java.util.Collections.singletonList("🙂") : old.emoji, this::makeSticker));
+    }
+
+    private void makeSticker(StickerMaker.Options o, long start, long len, List<String> emoji, Stickers.Pack pack) {
+        exporting = true;
+        save();
+        Project snap = p.copy();
+        android.content.Context app = getApplicationContext();
+        boolean loud = hasSound();
+        player.close();                                      // frees the phone's decoders
+        player = null;
+        String[] note = {""};
+        Stickers.Pack[] into = {pack};
+        Work.told(this, "Making the sticker", (progress, stop, tell) -> {
+            StickerMaker.Made m = StickerMaker.of(app, snap, start, len, o, progress, stop, tell);
+            note[0] = m.note;
+            Stickers.Pack now = Stickers.load(app, pack.id);
+            if (now == null) now = pack;
+            into[0] = now;
+            Stickers.Sticker k = replace == null ? null : now.sticker(replace);
+            if (k == null) k = new Stickers.Sticker();
+            else if (loud) k.sound = "";
+            k.moves = m.moves;
+            k.ms = m.ms;
+            k.project = snap.id;
+            k.emoji.clear();
+            k.emoji.addAll(emoji);
+            return Stickers.add(app, now, k, m.webp, m.sound);
+        }, k -> StickerSheet.made(this, into[0], k, note[0], () -> {
+            if (sticker == null) startActivity(new Intent(this, PackActivity.class).putExtra(PackActivity.EXTRA_PACK, into[0].id));
+            else {
+                if (!into[0].id.equals(sticker)) startActivity(new Intent(this, PackActivity.class).putExtra(PackActivity.EXTRA_PACK, into[0].id));
+                finish();
+            }
+        }, () -> {
+        }), () -> {
+            exporting = false;
+            makePlayer();
+            refresh();
+        });
+    }
+
     private void exportSheet() {
         if (panelOpen) closePanel(true);
         player.pause();
@@ -2437,6 +2470,10 @@ public final class StudioActivity extends Activity implements TrackView.Host, St
         if (gif) o.format = "gif";
         if (audio()) o.format = pref.getString("audioFormat", "mp3");
         Sheet s = new Sheet(this).title("Export");
+        if (!audio()) {
+            s.item(R.drawable.ic_sticker, "Make a WhatsApp sticker", "With sound if you like", this::stickerSheet);
+            s.divider();
+        }
         LinearLayout box = Ui.column(this);
         TextView info = Ui.text(this, "", 14, Ui.MUTED, false);
         LinearLayout pic = Ui.column(this), rate = Ui.column(this), snd = Ui.column(this), gifs = Ui.column(this);

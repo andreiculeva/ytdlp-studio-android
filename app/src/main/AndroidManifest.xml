@@ -15,6 +15,12 @@
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
 
+    <!-- To see whether WhatsApp is there and already has a pack -->
+    <queries>
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
+    </queries>
+
     <application
         android:name=".StudioApp"
         android:allowBackup="false"
@@ -97,6 +103,30 @@
                 <data android:mimeType="audio/*" />
             </intent-filter>
         </activity-alias>
+
+        <!-- A sticker pack. Sharing pictures or videos here makes stickers of them -->
+        <activity
+            android:name=".PackActivity"
+            android:exported="true"
+            android:label="Make stickers"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:windowSoftInputMode="adjustNothing">
+            <intent-filter android:label="Make stickers">
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
+        </activity>
+
+        <!-- WhatsApp reads the packs here; the permission belongs to WhatsApp, so nothing else can -->
+        <provider
+            android:name=".StickerProvider"
+            android:authorities="com.ytdlpstudio.stickers"
+            android:enabled="true"
+            android:exported="true"
+            android:readPermission="com.whatsapp.sticker.READ" />
 
         <activity
             android:name=".LoginActivity"
