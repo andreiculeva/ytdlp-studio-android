@@ -275,14 +275,14 @@ final class StickerMaker {
         return q;
     }
 
-    /** What changes from picture to picture, using every step-th one. Pictures that look the same become one longer one. */
-    private List<Part> parts(FileChannel f, StickerSource src, int step) throws IOException {
+    /** What changes from picture to picture, using one in every step (1.5 = two of three). Pictures that look the same become one longer one. */
+    private List<Part> parts(FileChannel f, StickerSource src, double step) throws IOException {
         List<Part> l = new ArrayList<>();
         int[] shown = null;
-        for (int i = 0; i < src.n; i += step) {
+        for (int j = 0, i; (i = (int) Math.round(j * step)) < src.n; j++) {
             check();
             int ms = 0;
-            for (int k = i; k < Math.min(src.n, i + step); k++) ms += src.ms[k];
+            for (int k = i; k < Math.min(src.n, (int) Math.round((j + 1) * step)); k++) ms += src.ms[k];
             int[] now = frame(f, i), r;
             if (shown == null) {
                 shown = now;
@@ -342,7 +342,8 @@ final class StickerMaker {
     }
 
     private void moving(FileChannel f, StickerSource src, List<Part> parts, Made m) throws Exception {
-        int limit = Stickers.MOVING_BYTES - 6 * 1024, step = 1;
+        int limit = Stickers.MOVING_BYTES - 6 * 1024;
+        double step = 1;
         ExecutorService pool = Executors.newFixedThreadPool(Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() - 1)));
         try {
             double seconds = 0;
@@ -351,11 +352,11 @@ final class StickerMaker {
             int q;
             while (true) {
                 q = guess(pool, f, parts, limit);
-                boolean few = parts.size() / seconds < 9 || parts.size() < 6;
+                boolean few = parts.size() / seconds < 9.5 || parts.size() < 6;
                 if (q >= want || few && q >= 8) break;
-                List<Part> less = parts(f, src, step * 2);
-                if (less.size() < 2 || less.size() == parts.size()) break;
-                step *= 2;
+                step *= 1.25;
+                List<Part> less = parts(f, src, step);
+                if (less.size() < 2) break;
                 parts = less;
             }
             for (int round = 0; ; round++) {
@@ -371,7 +372,7 @@ final class StickerMaker {
                     return;
                 }
                 if (q <= 3) {
-                    List<Part> less = parts(f, src, step *= 2);
+                    List<Part> less = parts(f, src, step *= 1.5);
                     if (less.size() < 2 || round > 14) throw new IOException("This is too much movement for WhatsApp's 500 KB. Make it shorter.");
                     parts = less;
                     q = 12;

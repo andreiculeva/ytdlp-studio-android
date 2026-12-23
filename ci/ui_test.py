@@ -190,7 +190,8 @@ time.sleep(6)
 shot("converting_slow")
 was = running()                     # the screen redraws all the time here, so the button is pressed by position and the process is watched
 adb("shell", "input", "tap", str((spot[0] + spot[2]) // 2), str((spot[1] + spot[3]) // 2))
-time.sleep(3)
+end = time.time() + 25                # a busy emulator can need a while to let go of a 4K picture
+while time.time() < end and running(): time.sleep(1)
 print("ffmpeg before / after Stop:", was, running(), flush=True)
 check("stop converting", was and not running() and find(r"^Convert$", 15) and not find(r"^Saved$", 1))
 shot("stopped")

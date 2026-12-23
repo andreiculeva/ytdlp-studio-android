@@ -132,7 +132,7 @@ final class StickerSheet {
             show.run();
         }
         LinearLayout box = Ui.column(a);
-        box.addView(Ui.text(a, "Shape", 14, Ui.MUTED, true), Ui.margins(Ui.lp(Ui.WRAP, Ui.WRAP), a, 20, 4, 20, 8));
+        box.addView(Ui.text(a, "Shape", 14, Ui.MUTED, true), Ui.margins(Ui.lp(Ui.WRAP, Ui.WRAP), a, 16, 4, 16, 8));
         box.addView(Chips.words(a, StickerMaker.SHAPES, o.shape, null, i -> {
             o.shape = i;
             show.run();
@@ -153,7 +153,7 @@ final class StickerSheet {
         }
         if (total != 0) {
             LinearLayout m = Ui.column(a);
-            m.addView(Ui.text(a, "Movement", 14, Ui.MUTED, true), Ui.margins(Ui.lp(Ui.WRAP, Ui.WRAP), a, 20, 10, 20, 8));
+            m.addView(Ui.text(a, "Movement", 14, Ui.MUTED, true), Ui.margins(Ui.lp(Ui.WRAP, Ui.WRAP), a, 16, 10, 16, 8));
             m.addView(Chips.words(a, new String[]{"Automatic", "Smoother", "Sharper"}, o.feel, null, i -> o.feel = i));
             s.body.addView(m);
         }

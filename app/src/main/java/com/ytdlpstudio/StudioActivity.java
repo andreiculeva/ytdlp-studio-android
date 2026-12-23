@@ -2279,6 +2279,7 @@ public final class StudioActivity extends Activity implements TrackView.Host, St
             if (s.isEmpty()) return;
             Project.Layer l = new Project.Layer();
             l.scale = scale;
+            if (scale > 1) l.color = 0xFFFF4F5E;                  // stands out against a white edge
             l.text = s;
             time(l);
             for (int i = p.layers.size() - 1; i >= 0; i--) if (p.layers.get(i).kind.equals("text")) {      // keep the look of the last one

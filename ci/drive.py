@@ -28,7 +28,7 @@ def nodes():
             out = []
             for e in ET.fromstring(x[x.index("<?xml"):].strip()).iter("node"):
                 b = list(map(int, re.findall(r"-?\d+", e.get("bounds", "0 0 0 0"))))
-                if e.get("package") not in (PKG, "com.android.permissioncontroller", "android", "com.android.systemui"):
+                if e.get("package") not in (PKG, "com.android.permissioncontroller", "android", "com.android.systemui", "com.android.documentsui", "com.google.android.documentsui"):
                     continue
                 out.append((e.get("text") or e.get("content-desc") or "", b, e.get("class", "")))
             stuck = [b for t, b, _ in out if t == "Wait"]

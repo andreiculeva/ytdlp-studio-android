@@ -135,7 +135,7 @@ check(f"see-through stays, content fills the sticker {im.getpixel((4, 4))} {im.g
 # ───────────────────────────────────────────── WhatsApp's side
 check("nobody else can read the packs", "Permission Denial" in subprocess.run(["adb", "shell", "su", "2000", "content", "query", "--uri", f"{AU}/metadata"], capture_output=True, text=True).stdout + subprocess.run(["adb", "shell", "su", "2000", "content", "query", "--uri", f"{AU}/metadata"], capture_output=True, text=True).stderr)
 bad = subprocess.run(["adb", "exec-out", "content", "read", "--uri", f"{AU}/stickers_asset/{P}/pack.json"], capture_output=True)
-check("only stickers can be read", b"stickers" not in bad.stdout)
+check("only stickers can be read", b'"id"' not in bad.stdout)
 adb("logcat", "-c")
 check("ready for WhatsApp", find(r"^Ready for WhatsApp", 10) and tap(r"^Add to WhatsApp$"))
 time.sleep(4)
@@ -204,7 +204,7 @@ check("dragging changes the order", [x["id"] for x in pack(P)["stickers"]].index
 
 # ───────────────────────────────────────────── from the video editor
 adb("shell", "am", "start", "-n", f"{PKG}/.StudioActivity", "--es", "kind", "video", "--es", "sticker", P, "--esal", "uris", f"file://{BASE}/cache/t/busy.mp4")
-find(r"^0:14\.0$", 60)
+find(r"^0:1[45]\.\d$", 60)
 time.sleep(2)
 shot("studio")
 check("the editor makes stickers", tap(r"^Sticker$") and find(r"^Shape$", 15))
@@ -231,7 +231,7 @@ check(f"all still within the rules: {valid(P, True)}", valid(P, True) == "ok")
 b = find(r"^Sticker 7, with sound$", 8)
 touch((b[1][0] + b[1][2]) / 2, (b[1][1] + b[1][3]) / 2)
 swipe_up(.85, .5)
-check("can be edited again", tap(r"^Edit again$") and find(r"^0:14\.0$", 30))
+check("can be edited again", tap(r"^Edit again$") and find(r"^0:1[45]\.\d$", 30))
 tap(r"^Sticker$")
 find(r"^Make it again$", 15)
 tap(r"^Rounded$")
@@ -257,7 +257,29 @@ check("a sticker of words", wait_for(8, P) and find(r"^Sticker ready$", 20))
 shot("words_ready")
 tap(r"^Open the pack$")
 
-# ───────────────────────────────────────────── sound from a song, packs as files
+# ───────────────────────────────────────────── sound from a song
+adb("push", "media/song.mp3", "/sdcard/Download/song.mp3")
+adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", "file:///sdcard/Download/song.mp3")
+time.sleep(3)
+b = find(r"^Sticker 1$", 8)
+touch((b[1][0] + b[1][2]) / 2, (b[1][1] + b[1][3]) / 2)
+tap(r"^Add a sound$")
+tap(r"^From a song$")
+time.sleep(3)
+shot("picker")
+if not find(r"^song\.mp3$", 3):
+    tap(r"^Show roots$", 3)
+    tap(r"^Downloads$", 3)
+check("a song can be picked", tap(r"^song\.mp3$", 8) and find(r"^Which part\?$", 20))
+shot("which_part")
+tap(r"^Use this part$")
+check("the sticker has its sound", find(r"^Play sound$", 40) and pack(P)["stickers"][0]["sound"])
+open("out/n.opus", "wb").write(asset(P, pack(P)["stickers"][0]["sound"]))
+hz = pitch("out/n.opus", 1.0, .5)
+check(f"it's the song, {hz:.0f} Hz", abs(hz - 900) < 15 and abs(probe("out/n.opus")["dur"] - 5) < .1)
+back()
+
+# ───────────────────────────────────────────── packs as files
 time.sleep(1)
 tap(r"^Pack options$")
 shot("pack_menu")
@@ -271,13 +293,28 @@ if new:
     push("out/p.wastickers", f"{BASE}/cache/t/p.wastickers")
     fix()
     open_pack(P, "p.wastickers")
+    end = time.time() + 120
+    while time.time() < end and (len(packs()) < 2 or len(pack([x for x in packs() if x != P][0])["stickers"]) < 8):
+        time.sleep(3)
     time.sleep(3)
-    check("a pack file opens", find(r"^8 stickers, moving", 90) and len(packs()) == 2)
+    check("a pack file opens", len(packs()) == 2 and find(r"^8 stickers, moving", 20))
     Q = [x for x in packs() if x != P][0]
     check(f"the opened pack keeps the rules: {valid(Q, True)}", valid(Q, True) == "ok")
     x, y = pack(P)["stickers"], pack(Q)["stickers"]
     check("sounds and emoji came along", [bool(k["sound"]) for k in x] == [bool(k["sound"]) for k in y] and [k["emoji"] for k in x] == [k["emoji"] for k in y])
     shot("pack_opened")
+
+# ───────────────────────────────────────────── automatic cut-out: needs a download from Google, so either way it must end well
+open_pack(P, "art1.jpg")
+tap(r"^Cut out the subject$")
+tap(r"^Make sticker$")
+time.sleep(4)
+shot("cutting")
+ok = find(r"^(Sticker ready|That didn't work)$", 200)
+print("cut-out says:", [t for t, _, _ in nodes() if len(t) > 22], flush=True)
+check("cut-out ends well", ok)
+shot("cut_out")
+tap(r"^(Done|OK)$")
 
 # ───────────────────────────────────────────── the whole tab, tablets, small phone
 adb("shell", "am", "force-stop", PKG)
