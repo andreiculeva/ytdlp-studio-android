@@ -36,14 +36,14 @@ final class EditorHome extends ScrollView {
                 start(R.drawable.ic_image, "Edit photo", "Layers, cut-outs, collage", Ui.SURFACE, Ui.FG, () -> studio("photo", false)),
                 start(R.drawable.ic_audio_lines, "Edit sound", "Trim, fade, mix, record", Ui.SURFACE, Ui.FG, () -> studio("audio", false)),
                 start(R.drawable.ic_image_play, "Video to GIF", "Loop the best moment", Ui.SURFACE, Ui.FG, () -> studio("video", true)),
-                start(R.drawable.ic_sticker, "Make a sticker", "For WhatsApp, with sound", Ui.SURFACE, Ui.FG, () -> StickerHome.first(a)),
-                start(R.drawable.ic_refresh_cw, "Convert files", "Many at once, to MP3, MP4…", Ui.SURFACE, Ui.FG, () -> a.startActivity(new Intent(a, EditorActivity.class)))};
+                start(R.drawable.ic_sticker, "Make a sticker", "For WhatsApp", Ui.SURFACE, Ui.FG, () -> StickerHome.first(a)),
+                start(R.drawable.ic_refresh_cw, "Convert files", "To MP3, MP4 and more", Ui.SURFACE, Ui.FG, () -> a.startActivity(new Intent(a, EditorActivity.class)))};
         int w = getResources().getConfiguration().screenWidthDp, n = w >= 1000 ? 6 : w >= 600 ? 3 : 2;
         LinearLayout row = null;
         for (int i = 0; i < all.length; i++) {
             if (i % n == 0) {
                 row = Ui.row(a);
-                c.addView(row, Ui.margins(Ui.lp(Ui.MATCH, dp(118)), a, 0, 0, 0, 12));
+                c.addView(row, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), a, 0, 0, 0, 12));
             }
             boolean last = i % n == n - 1 || i == all.length - 1;
             row.addView(all[i], Ui.margins(Ui.lp(0, Ui.MATCH, 1), a, 0, 0, last ? 0 : 12, 0));
@@ -65,6 +65,7 @@ final class EditorHome extends ScrollView {
         LinearLayout l = Ui.column(a);
         l.setBackground(Ui.ripple(a, back, 16));
         l.setPadding(dp(16), dp(15), dp(12), dp(14));
+        l.setMinimumHeight(dp(118));
         l.addView(Ui.icon(a, icon, ink, 28));
         l.addView(Ui.text(a, name, 17, ink, true), Ui.margins(Ui.lp(Ui.WRAP, Ui.WRAP), a, 0, 13, 0, 0));
         TextView t = Ui.text(a, about, 13, ink == Ui.FG ? Ui.MUTED : Ui.alpha(ink, .78f), false);

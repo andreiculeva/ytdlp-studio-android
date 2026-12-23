@@ -193,6 +193,8 @@ final class WebP {
         return animation(java.util.Arrays.asList(a, b), f.w, f.h);
     }
 
+    private static final int EDGE = 12;
+
     /**
      * The part of a w x h picture that differs from what's shown, as {x, y, w, h} with even corners; null when nothing does.
      * Small differences don't count, and shown is brought up to date where they do, so errors can't add up.
@@ -209,8 +211,10 @@ final class WebP {
             b = y + 1;
         }
         if (r <= l) return null;
-        l &= ~1;
-        t &= ~1;
+        l = Math.max(0, l - EDGE) & ~1;                              // apps that show it smaller round the corners, and would leave a line of the old picture
+        t = Math.max(0, t - EDGE) & ~1;
+        r = Math.min(w, r + EDGE);
+        b = Math.min(h, b + EDGE);
         for (int y = t; y < b; y++) System.arraycopy(now, y * w + l, shown, y * w + l, r - l);
         return new int[]{l, t, r - l, b - t};
     }

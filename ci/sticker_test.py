@@ -167,7 +167,9 @@ for k in range(im.n_frames):
     im.seek(k)
     a = im.convert("RGBA").getchannel("A").point(lambda v: 255 if v > 128 else 0)
     xs.append(a.getbbox()[0])
-check(f"the GIF moves and stays see-through {xs}", xs == sorted(xs) and xs[-1] - xs[0] > 150 and im.convert("RGBA").getpixel((5, 5))[3] == 0)
+    small = im.convert("RGBA").getchannel("A").point(lambda v: 255 if v > 16 else 0).getbbox()
+    clean = (clean if k else True) and small[2] - small[0] < 190           # nothing of an earlier picture is left behind
+check(f"the GIF moves and stays see-through {xs}", xs == sorted(xs) and xs[-1] - xs[0] > 150 and clean and im.convert("RGBA").getpixel((5, 5))[3] == 0)
 check("a ready-made sticker isn't squeezed again", s[5]["moves"] and s[5]["bytes"] <= os.path.getsize("media/ready.webp") + 64)
 
 # ───────────────────────────────────────────── one sticker's options
