@@ -80,7 +80,8 @@ abstract class StickerSource implements Closeable {
 
         @Override
         Bitmap at(int i) {
-            comp.draw(start + (len > 0 ? len * i / n : 0), w, h, 6000, true, stop);
+            long t = start + (len > 0 ? len * i / n : 0);
+            for (int k = 0; k < 3 && !comp.draw(t, w, h, 6000, true, stop) && !stop.getAsBoolean(); k++) android.util.Log.w("Studio", "sticker picture " + i + " wasn't ready");
             return comp.grab();
         }
 

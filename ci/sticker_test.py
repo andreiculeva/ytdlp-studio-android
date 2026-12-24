@@ -10,7 +10,7 @@ H = ["-pix_fmt", "yuv420p", "-c:v", "libx264", "-c:a", "aac", "-shortest"]
 ff("-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30:d=4", *tone(500, 4), *H, "media/clip.mp4")
 ff("-f", "lavfi", "-i", "mandelbrot=s=1080x1080:r=30", "-t", "14", *tone(700, 14), *H, "media/busy.mp4")
 ff("-f", "lavfi", "-i", "color=red:s=640x360:r=30:d=40", "-f", "lavfi", "-i", "aevalsrc='.4*sin(2*PI*(400+100*floor(t/5))*t)':s=44100:d=40",
-   "-vf", "hue=H='2*PI*floor(t/5)/8',drawbox=x='mod(t*60,600)':y=300:w=40:h=40:c=white:t=fill", *H, "media/parts.mp4")          # another colour and tone every five seconds
+   "-f", "lavfi", "-i", "color=white:s=40x40:r=30:d=40", "-filter_complex", "[0]hue=H='2*PI*floor(t/5)/8'[a];[a][2]overlay=x='mod(t*60,600)':y=300[v]", "-map", "[v]", "-map", "1:a", *H, "media/parts.mp4")          # another colour and tone every five seconds
 ff(*tone(900, 12), "-ac", "2", "-b:a", "192k", "media/song.mp3")
 g = []
 for i in range(10):                                              # a red ball crossing nothing
@@ -77,6 +77,8 @@ def valid(id, moving=None):
         im = Image.open(io.BytesIO(d))
         n = getattr(im, "n_frames", 1)
         ms = 0
+        if not im.convert("RGBA").getchannel("A").getbbox():
+            return f"{i}: starts empty"
         for k in range(n):
             im.seek(k)
             im.load()
@@ -261,11 +263,12 @@ tap(r"^Make sticker$")
 check("made from the part", wait_for(n0 + 1, P) and find(r"^Sticker ready$", 20))
 shot("part_ready")
 s = pack(P)["stickers"][-1]
-im = Image.open(io.BytesIO(asset(P, s["file"]))).convert("RGBA")
-got = im.getpixel((256, 200))[:3]
+open("shots/zz_part.webp", "wb").write(asset(P, s["file"]))
+im = Image.open("shots/zz_part.webp").convert("RGBA")
+got = im.getpixel((256, 200))
 want = pixel("media/parts.mp4", s4 + .05, .5, .3)
 check(f"ten full seconds, {s['ms']} ms, {s['bytes'] // 1024} KB", s["ms"] == 10000)
-check(f"starts with the right picture {got} {want}", near(got, want, 30))
+check(f"starts with the right picture {got} {want}", near(got[:3], want, 30) and got[3] == 255)
 open("out/w.opus", "wb").write(asset(P, s["sound"]))
 hz, tell = [], []
 for t in (.3, 9.2):
@@ -275,6 +278,7 @@ for t in (.3, 9.2):
 check(f"and the right sound {hz} {tell}, {probe('out/w.opus')['dur']} s", hz and all(abs(a - b) < 15 for a, b in zip(hz, tell)) and 9.8 <= probe("out/w.opus")["dur"] <= 10)
 check(f"WhatsApp's rules, with ten seconds: {valid(P, True)}", valid(P, True) == "ok")
 check("no working copies left", not temps())
+print("log:", [l[31:] for l in adb("logcat", "-d", "-s", "Studio").splitlines()][-12:], flush=True)
 tap(r"^Open the pack$")
 time.sleep(1)
 open_pack(P, "parts.mp4", "busy.mp4", "clip.mp4")

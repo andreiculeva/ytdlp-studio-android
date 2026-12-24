@@ -124,8 +124,8 @@ final class PartDialog implements Player.Listener, PartView.Host {
         LinearLayout steps = Ui.row(a);
         from = Ui.text(a, "", 16, Ui.FG, true);
         length = Ui.text(a, "", 16, Ui.FG, true);
-        steps.addView(step("Starts at", from, "Start earlier", "Start later", by -> nudge(by, 0)), Ui.lp(0, Ui.WRAP, 1));
-        steps.addView(step("Length", length, "Shorter", "Longer", by -> nudge(0, by)), Ui.margins(Ui.lp(0, Ui.WRAP, 1), a, 10, 0, 0, 0));
+        steps.addView(step("Starts at", from, "Start earlier", "Start later", (by, end) -> nudge(by, 0, end)), Ui.lp(0, Ui.WRAP, 1));
+        steps.addView(step("Length", length, "Shorter", "Longer", (by, end) -> nudge(0, by, end)), Ui.margins(Ui.lp(0, Ui.WRAP, 1), a, 10, 0, 0, 0));
         low.addView(steps, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), a, 16, 14, 16, 0));
         note = Ui.text(a, sound ? "WhatsApp allows 10 seconds at most." : "WhatsApp allows 10 seconds at most. Shorter stickers look sharper.", 13, Ui.MUTED, false);
         note.setGravity(Gravity.CENTER);
@@ -164,7 +164,8 @@ final class PartDialog implements Player.Listener, PartView.Host {
     }
 
     private interface Step {
-        void by(long us);
+        /** done = play it from here now. */
+        void by(long us, boolean done);
     }
 
     /** A value with a button on each side; holding a button keeps going. */
@@ -172,27 +173,33 @@ final class PartDialog implements Player.Listener, PartView.Host {
         LinearLayout box = Ui.row(a);
         box.setBackground(Ui.round(a, Ui.SURFACE, 14));
         box.setPadding(dp(3), dp(7), dp(3), dp(7));
-        box.addView(press(R.drawable.ic_minus, less, () -> to.by(-100_000)));
+        box.addView(press(R.drawable.ic_minus, less, -1, to));
         LinearLayout mid = Ui.column(a);
         mid.setGravity(Gravity.CENTER);
-        mid.addView(Ui.text(a, name, 12.5f, Ui.MUTED, false));
+        mid.addView(Ui.text(a, name, 12.5f, Ui.MUTED, false), Ui.lp(Ui.WRAP, Ui.WRAP));
         value.setSingleLine(true);
         mid.addView(value, Ui.margins(Ui.lp(Ui.WRAP, Ui.WRAP), a, 0, 3, 0, 0));
         box.addView(mid, Ui.lp(0, Ui.WRAP, 1));
-        box.addView(press(R.drawable.ic_plus, more, () -> to.by(100_000)));
+        box.addView(press(R.drawable.ic_plus, more, 1, to));
         return box;
     }
 
-    private View press(int icon, String what, Runnable r) {
+    private View press(int icon, String what, int way, Step to) {
         ImageView v = Ui.iconButton(a, icon, what);
-        v.setOnClickListener(x -> r.run());
+        v.setOnClickListener(x -> to.by(way * 100_000L, true));
         v.setOnLongClickListener(x -> {
             x.post(new Runnable() {
+                private int n;
+
                 @Override
                 public void run() {
-                    if (!x.isPressed() || over) return;
-                    r.run();
-                    x.postDelayed(this, 60);
+                    if (over) return;
+                    if (!x.isPressed()) {
+                        to.by(0, true);
+                        return;
+                    }
+                    to.by(way * (n++ < 8 ? 100_000L : n < 30 ? 500_000L : 2_000_000L), false);
+                    x.postDelayed(this, 110);
                 }
             });
             return true;
@@ -200,9 +207,9 @@ final class PartDialog implements Player.Listener, PartView.Host {
         return v;
     }
 
-    private void nudge(long start, long len) {
+    private void nudge(long start, long len, boolean done) {
         part.set(part.start + start, part.len + len);
-        onPart(part.start, true);
+        onPart(part.start, done);
     }
 
     private void label() {

@@ -180,7 +180,7 @@ final class VideoSource {
                     codec.releaseOutputBuffer(cur, false);
                     continue;
                 }
-                draw(cur, curAt);
+                draw(cur, curAt, budget > 1000 ? 4000 : 500);
                 if (more || gotAll) return true;
                 return curAt >= t - 50_000;
             }
@@ -208,15 +208,18 @@ final class VideoSource {
         aim = t;
     }
 
-    private void draw(int buffer, long at) {
+    /** wait = how long the picture may take to arrive; a file being made has more patience than the preview. */
+    private void draw(int buffer, long at, long wait) {
         synchronized (lock) {
             arrived = false;
         }
         codec.releaseOutputBuffer(buffer, true);
-        long end = SystemClock.uptimeMillis() + 500;
+        long from = SystemClock.uptimeMillis(), end = from + wait;
         synchronized (lock) {
             while (!arrived && SystemClock.uptimeMillis() < end) pause(50);
+            if (!arrived) android.util.Log.w("Studio", "a picture didn't arrive");
         }
+        if (SystemClock.uptimeMillis() - from > 400) android.util.Log.w("Studio", "a picture took " + (SystemClock.uptimeMillis() - from) + " ms");
         st.updateTexImage();
         st.getTransformMatrix(matrix);
         shown = at;
