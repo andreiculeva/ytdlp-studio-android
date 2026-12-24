@@ -39,6 +39,9 @@ final class VideoSource {
     private MediaExtractor ex;
     private MediaCodec codec;
     private boolean fedAll, gotAll;
+    /** Nothing went into the decoder yet; nothing came out since the last jump, and when that was. */
+    private boolean fresh = true, silent = true;
+    private long jumpedAt;
     private long shown = Long.MIN_VALUE, heldAt, aim;
     private int held = -1;
     private final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
@@ -168,6 +171,10 @@ final class VideoSource {
             long front = held >= 0 ? heldAt : blank ? aim : shown;
             // `aim` lets several short calls work towards one far-off moment without starting over each time
             if (t < (blank ? aim : shown) - 500 || t > front + 1_200_000 && !gotAll) seek(t);
+            else if (blank && silent && !fresh && SystemClock.uptimeMillis() - jumpedAt > 2500) {
+                android.util.Log.w("Studio", "the decoder is silent, starting it over");
+                seek(t);
+            }
             if (shown != Long.MIN_VALUE && t < shown + 500 && t > shown - 500) return true;
             while (true) {
                 if (held < 0 && !take(end, stop)) return gotAll && shown != Long.MIN_VALUE;
@@ -201,11 +208,13 @@ final class VideoSource {
     private void seek(long t) {
         if (held >= 0) codec.releaseOutputBuffer(held, false);
         held = -1;
-        codec.flush();
+        if (!fresh) codec.flush();                                  // before its first data, a flush can make a decoder lose its setup and stay silent
         ex.seekTo(Math.max(0, t), MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
         fedAll = gotAll = false;
         shown = Long.MIN_VALUE;
         aim = t;
+        silent = true;
+        jumpedAt = SystemClock.uptimeMillis();
     }
 
     /** wait = how long the picture may take to arrive; a file being made has more patience than the preview. */
@@ -231,6 +240,7 @@ final class VideoSource {
             feed();
             int i = codec.dequeueOutputBuffer(info, 4000);
             if (i >= 0) {
+                silent = false;
                 if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) gotAll = true;
                 if (info.size > 0 || (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) == 0) {
                     held = i;
@@ -249,6 +259,8 @@ final class VideoSource {
         while (!fedAll) {
             int i = codec.dequeueInputBuffer(0);
             if (i < 0) return;
+            if (fresh) jumpedAt = SystemClock.uptimeMillis();
+            fresh = false;
             ByteBuffer b = codec.getInputBuffer(i);
             int n = b == null ? -1 : ex.readSampleData(b, 0);
             if (n < 0) {

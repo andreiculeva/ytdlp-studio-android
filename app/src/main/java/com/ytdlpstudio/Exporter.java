@@ -304,10 +304,11 @@ final class Exporter {
             out = new Out(f, sound);
             long audio = 0, audioEnd = Pcm.frames(p.total());
             float[] pcm = new float[2048];
+            int again = 5;                                          // a slow start gets a second chance
             for (long i = 0; i < frames; i++) {
                 if (stop.getAsBoolean()) throw new Stopped();
                 long t = i * 1_000_000 / fps;
-                comp.draw(t, z[0], z[1], 6000, true, stop);
+                if (!comp.draw(t, z[0], z[1], 6000, true, stop) && again-- > 0) comp.draw(t, z[0], z[1], 6000, true, stop);
                 comp.show(z[0], z[1]);
                 egl.time(i * 1_000_000_000L / fps);
                 egl.swap();
