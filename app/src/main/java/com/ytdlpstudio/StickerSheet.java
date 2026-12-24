@@ -83,7 +83,7 @@ final class StickerSheet {
 
     // ───────────────────────────────────────────── making one
     interface Go {
-        void make(StickerMaker.Options o, long start, long len, List<String> emoji, Stickers.Pack pack);
+        void make(StickerMaker.Options o, List<String> emoji, Stickers.Pack pack);
     }
 
     /** Last used choices. */
@@ -112,14 +112,11 @@ final class StickerSheet {
 
     /**
      * @param look   a picture to preview with, or null
-     * @param total  length to choose from in microseconds; 0 for still pictures; -1 when it varies (several files)
-     * @param from   where to start when it's longer than a sticker can be
+     * @param moves  offer a choice between smooth and sharp
      * @param pack   the pack to use, or null to let the person choose; fixed when a sticker is being replaced
      */
-    static void options(Activity a, String title, Bitmap look, long total, long from, boolean sound, Stickers.Pack pack, boolean fixed, List<String> emoji, Go go) {
+    static Sheet options(Activity a, String title, Bitmap look, boolean moves, boolean sound, Stickers.Pack pack, boolean fixed, List<String> emoji, Go go) {
         StickerMaker.Options o = remembered(a);
-        double all = total / 1e6;
-        double[] t = {all > 10 ? Math.min(from / 1e6, all - 1) : 0, Math.min(all, all > 10 ? 6 : 10)};
         List<String> e = new ArrayList<>(emoji);
         Stickers.Pack[] p = {pack};
         Sheet s = new Sheet(a).title(title);
@@ -144,14 +141,7 @@ final class StickerSheet {
         f.toggle("Cut out the subject", "Keeps the person, animal or thing and makes the rest see-through", () -> o.cut, x -> o.cut = x);
         f.toggle("White edge", "Makes it stand out on any chat background", () -> o.outline, x -> o.outline = x);
         if (sound) f.toggle("Keep the sound", "Plays when someone taps the sticker", () -> o.sound, x -> o.sound = x);
-        if (total > 0) {
-            if (all > .6) {
-                if (all > 1) f.slider("Starts at", 0, Math.max(.1, all - .5), .1, " s", t[0], false, () -> Form.fmt(t[0], false), x -> t[0] = EditEngine.num(x, 0));
-                f.slider("Length", .3, Math.min(10, all), .1, " s", t[1], false, () -> Form.fmt(t[1], false), x -> t[1] = EditEngine.num(x, 3));
-                f.note("Shorter stickers look sharper: WhatsApp allows only 500 KB.");
-            }
-        }
-        if (total != 0) {
+        if (moves) {
             LinearLayout m = Ui.column(a);
             m.addView(Ui.text(a, "Movement", 14, Ui.MUTED, true), Ui.margins(Ui.lp(Ui.WRAP, Ui.WRAP), a, 16, 10, 16, 8));
             m.addView(Chips.words(a, new String[]{"Automatic", "Smoother", "Sharper"}, o.feel, null, i -> o.feel = i));
@@ -175,10 +165,9 @@ final class StickerSheet {
                 return;
             }
             remember(a, o, p[0]);
-            double start = Math.min(t[0], Math.max(0, all - .3));
-            go.make(o, Math.round(start * 1e6), Math.round(Math.min(t[1], all - start) * 1e6), e, p[0]);
+            go.make(o, e, p[0]);
         });
-        s.show();
+        return s.show();
     }
 
     /** Shows a sticker that was just made. */

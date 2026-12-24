@@ -89,6 +89,7 @@ final class StickerMaker {
     private Made make(StickerSource src, File dir) throws Exception {
         if (dir.getUsableSpace() < src.n * 4_000_000L + 50_000_000L) throw new IOException("There isn't enough free space on the phone to make this sticker.");
         Made m = new Made();
+        m.note = src.note;
         // 1. Every picture, cut out if asked, kept on disk. Where is there anything to see?
         int n = src.n, w = 0, h = 0;
         int[] box = null;
@@ -429,7 +430,7 @@ final class StickerMaker {
     /** A sticker of a project: a moment of it, start and len in microseconds. Photos ignore the times. */
     static Made of(Context c, Project p, long start, long len, Options o, DoubleConsumer progress, BooleanSupplier stop, Consumer<String> say) throws Exception {
         boolean photo = p.kind.equals("photo");
-        len = photo ? 0 : Math.min(len, Math.min(9_950_000, p.total() - start));
+        len = photo ? 0 : Math.min(len, Math.min(Stickers.LONGEST_MS * 1000L, p.total() - start));
         if (!photo && len < 100_000) throw new IOException("There's nothing to make a sticker of yet.");
         Made m;
         try (StickerSource.Scene s = new StickerSource.Scene(c, p, start, len, StickerSource.rate(len / 1e6, o.feel), photo ? 1024 : 640, stop)) {
@@ -562,7 +563,7 @@ final class StickerMaker {
             if (!m.video) throw new IOException("A sticker needs a picture or a video. You can add a sound to a sticker afterwards.");
             p.clear = true;
             p.clips.add(Projects.clip(m));
-            return of(c, p, 0, Math.min(6_000_000, p.total()), o, x -> progress.accept(.2 + x * .8), stop, say);
+            return of(c, p, 0, p.total(), o, x -> progress.accept(.2 + x * .8), stop, say);
         } finally {
             Projects.delete(c, p.id);
         }

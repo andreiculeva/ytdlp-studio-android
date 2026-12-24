@@ -19,6 +19,8 @@ abstract class StickerSource implements Closeable {
     /** How many pictures, and how long each stays, in milliseconds. */
     int n = 1;
     int[] ms = {0};
+    /** Something worth telling, or empty. */
+    String note = "";
 
     abstract Bitmap at(int i) throws IOException;
 
@@ -116,6 +118,7 @@ abstract class StickerSource implements Closeable {
             if (m == null || m.width() <= 0) throw new IOException("This GIF can't be read.");
             b = Bitmap.createBitmap(m.width(), m.height(), Bitmap.Config.ARGB_8888);
             int total = Math.min(Stickers.LONGEST_MS, m.duration());
+            if (m.duration() > total) note = "The GIF is longer than 10 seconds, so its first 10 were used.";
             if (total > 40) {
                 n = Math.max(2, (int) Math.round(total / 1000.0 * rate(total / 1000.0, feel)));
                 ms = even(n, total);

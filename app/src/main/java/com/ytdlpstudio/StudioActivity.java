@@ -2404,12 +2404,34 @@ public final class StudioActivity extends Activity implements TrackView.Host, St
         if (panelOpen) closePanel(true);
         player.pause();
         if (!any()) return;
-        double a = p.aspect();
-        int side = 512, w = (int) Math.round(a >= 1 ? side : side * a), h = (int) Math.round(a >= 1 ? side / a : side);
         Stickers.Pack pack = StickerSheet.usual(this, sticker);
         Stickers.Sticker old = replace == null || pack == null ? null : pack.sticker(replace);
-        player.snapshot(Math.max(2, w), Math.max(2, h), b -> StickerSheet.options(this, old == null ? "New sticker" : "Make it again", b, photo() ? 0 : p.total(), time(), hasSound(), pack, old != null,
-                old == null ? java.util.Collections.singletonList("🙂") : old.emoji, this::makeSticker));
+        if (photo()) {
+            double a = p.aspect();
+            int side = 512, w = (int) Math.round(a >= 1 ? side : side * a), h = (int) Math.round(a >= 1 ? side / a : side);
+            player.snapshot(Math.max(2, w), Math.max(2, h), b -> stickerSheet(b, 0, 0, pack, old));
+            return;
+        }
+        exporting = true;
+        long at = time();
+        Project snap = p.copy();
+        player.close();                                      // frees the phone's decoders for the next screen
+        player = null;
+        Runnable home = () -> {
+            exporting = false;
+            if (isDestroyed()) return;
+            makePlayer();
+            refresh();
+        };
+        PartDialog.show(this, snap, "", old != null && old.moves ? old.at : snap.total() > Stickers.LONGEST_MS * 1000L ? at : 0, old != null && old.moves ? old.ms * 1000L : Long.MAX_VALUE, "Use this part", (start, len, first) -> {
+            home.run();
+            stickerSheet(first, start, len, pack, old);
+        }, home);
+    }
+
+    private void stickerSheet(Bitmap look, long start, long len, Stickers.Pack pack, Stickers.Sticker old) {
+        StickerSheet.options(this, old == null ? "New sticker" : "Make it again", look, !photo(), hasSound(), pack, old != null, old == null ? java.util.Collections.singletonList("🙂") : old.emoji,
+                (o, emoji, into) -> makeSticker(o, start, len, emoji, into));
     }
 
     private void makeSticker(StickerMaker.Options o, long start, long len, List<String> emoji, Stickers.Pack pack) {
@@ -2433,6 +2455,7 @@ public final class StudioActivity extends Activity implements TrackView.Host, St
             else if (loud) k.sound = "";
             k.moves = m.moves;
             k.ms = m.ms;
+            k.at = start;
             k.project = snap.id;
             k.emoji.clear();
             k.emoji.addAll(emoji);

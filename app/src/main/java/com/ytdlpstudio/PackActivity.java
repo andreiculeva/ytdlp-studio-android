@@ -6,6 +6,7 @@ import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -21,6 +22,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.Consumer;
 
 /** One sticker pack: its stickers, their order, sounds and emoji, and adding it to WhatsApp. */
 public final class PackActivity extends Activity {
@@ -327,43 +329,149 @@ public final class PackActivity extends Activity {
     }
 
     /** Makes one sticker of each file. */
+    /** Something added: a file that's made into a sticker as it is, or a video of which only a part is used. */
+    private static final class Add {
+        Uri uri;
+        String name;
+        /** Set for videos; only lives until the sticker is made. */
+        Project video;
+        long start, len;
+        boolean sound;
+    }
+
     private void several(List<Uri> l) {
-        Stickers.Pack p = this.p;                                    // the page may move on to another pack meanwhile
-        StickerSheet.options(this, l.size() == 1 ? "New sticker" : l.size() + " new stickers", null, -1, 0, true, p, true, Collections.singletonList("🙂"), (o, start, len, emoji, pack) ->
-                Work.told(this, l.size() == 1 ? "Making the sticker" : "Making " + l.size() + " stickers", (progress, stop, say) -> {
-                    Batch b = new Batch();
-                    for (int i = 0; i < l.size(); i++) {
-                        if (p.stickers.size() >= Stickers.MOST) {
-                            b.over = l.size() - i;
-                            break;
-                        }
-                        int n = i;
-                        try {
-                            StickerMaker.Made m = StickerMaker.from(this, l.get(i), StickerFiles.nameOf(this, l.get(i)), o, x -> progress.accept((n + x) / l.size()), stop,
-                                    x -> say.accept(l.size() == 1 ? x : "Sticker " + (n + 1) + " of " + l.size() + ". " + x));
-                            Stickers.Sticker s = new Stickers.Sticker();
-                            s.moves = m.moves;
-                            s.ms = m.ms;
-                            s.emoji.clear();
-                            s.emoji.addAll(emoji);
-                            b.last = Stickers.add(this, p, s, m.webp, m.sound);
-                            b.made++;
-                            if (!m.note.isEmpty()) b.note = m.note;
-                        } catch (Exporter.Stopped e) {
-                            throw e;
-                        } catch (Exception e) {
-                            b.bad++;
-                            b.why = String.valueOf(e.getMessage());
-                        }
+        List<Add> all = new ArrayList<>();
+        boolean film = false;
+        for (Uri u : l) {
+            Add k = new Add();
+            k.uri = u;
+            k.name = StickerFiles.nameOf(this, u);
+            film |= film(k);
+            all.add(k);
+        }
+        if (!film) {
+            options(all, null);
+            return;
+        }
+        Work.run(this, "Opening the video", (progress, stop) -> {
+            try {
+                for (int i = 0; i < all.size(); i++) {
+                    Add k = all.get(i);
+                    if (!film(k)) continue;
+                    int n = i;
+                    Project q = new Project();
+                    q.id = "tmp" + Project.newId();
+                    q.clear = true;
+                    k.video = q;
+                    try {
+                        Projects.Media m = Projects.bring(this, q.id, k.uri, k.name, x -> progress.accept((n + x) / all.size()), stop);
+                        if (!m.video) throw new IOException("There's no picture in this file. You can add a sound to a sticker afterwards.");
+                        k.sound = m.sound;
+                        q.clips.add(Projects.clip(m));
+                        k.len = Math.min(q.total(), Stickers.LONGEST_MS * 1000L);
+                    } catch (Exporter.Stopped e) {
+                        throw e;
+                    } catch (Exception e) {
+                        if (all.size() == 1) throw e;
+                        drop(k);                                          // counted as unreadable later on
                     }
-                    if (b.made == 0) throw new IOException(b.why);
-                    return b;
+                }
+                if (stop.getAsBoolean()) throw new Exporter.Stopped();
+            } catch (Exception e) {
+                for (Add k : all) drop(k);
+                throw e;
+            }
+            return true;
+        }, ok -> ask(all, 0, null));
+    }
+
+    private boolean film(Add k) {
+        String t = String.valueOf(getContentResolver().getType(k.uri));
+        return t.startsWith("video/") || k.name.toLowerCase(java.util.Locale.ROOT).matches(".*\\.(mp4|m4v|mkv|webm|mov|3gp|avi|ts|flv|wmv)");
+    }
+
+    private void drop(Add k) {
+        if (k.video != null) Projects.delete(this, k.video.id);
+        k.video = null;
+    }
+
+    /** Which part of each video? With several files, only those that are too long to use whole. */
+    private void ask(List<Add> all, int at, Bitmap look) {
+        int i = at, asked = 0, count = 0;
+        while (i < all.size() && !choice(all, all.get(i))) i++;
+        if (i == all.size()) {
+            options(all, look);
+            return;
+        }
+        for (int n = 0; n < all.size(); n++) if (choice(all, all.get(n))) {
+            count++;
+            if (n <= i) asked++;
+        }
+        int next = i;
+        Add k = all.get(i);
+        PartDialog.show(this, k.video, (count > 1 ? asked + " of " + count + ": " : "") + k.name, 0, k.len, asked < count ? "Next" : "Use this part", (start, len, first) -> {
+            k.start = start;
+            k.len = len;
+            ask(all, next + 1, all.size() == 1 ? first : null);
+        }, () -> {
+            for (Add x : all) drop(x);
+        });
+    }
+
+    private static boolean choice(List<Add> all, Add k) {
+        return k.video != null && k.video.total() > (all.size() == 1 ? 600_000 : Stickers.LONGEST_MS * 1000L);
+    }
+
+    private void options(List<Add> l, Bitmap look) {
+        Stickers.Pack p = this.p;                                    // the page may move on to another pack meanwhile
+        boolean moves = false, sound = false;
+        for (Add k : l) {
+            moves |= k.video != null || !String.valueOf(getContentResolver().getType(k.uri)).matches("image/(jpe?g|png|hei[cf]|bmp)");
+            sound |= k.sound;
+        }
+        StickerSheet.options(this, l.size() == 1 ? "New sticker" : l.size() + " new stickers", look, moves, sound, p, true, Collections.singletonList("🙂"), (o, emoji, pack) ->
+                Work.told(this, l.size() == 1 ? "Making the sticker" : "Making " + l.size() + " stickers", (progress, stop, say) -> {
+                    try {
+                        Batch b = new Batch();
+                        for (int i = 0; i < l.size(); i++) {
+                            if (p.stickers.size() >= Stickers.MOST) {
+                                b.over = l.size() - i;
+                                break;
+                            }
+                            int n = i;
+                            try {
+                                Add k = l.get(i);
+                                java.util.function.DoubleConsumer part = x -> progress.accept((n + x) / l.size());
+                                Consumer<String> what = x -> say.accept(l.size() == 1 ? x : "Sticker " + (n + 1) + " of " + l.size() + ". " + x);
+                                StickerMaker.Made m = k.video != null ? StickerMaker.of(this, k.video, k.start, k.len, o, part, stop, what) : StickerMaker.from(this, k.uri, k.name, o, part, stop, what);
+                                Stickers.Sticker s = new Stickers.Sticker();
+                                s.moves = m.moves;
+                                s.ms = m.ms;
+                                s.emoji.clear();
+                                s.emoji.addAll(emoji);
+                                b.last = Stickers.add(this, p, s, m.webp, m.sound);
+                                b.made++;
+                                if (!m.note.isEmpty()) b.note = m.note;
+                            } catch (Exporter.Stopped e) {
+                                throw e;
+                            } catch (Exception e) {
+                                b.bad++;
+                                b.why = String.valueOf(e.getMessage());
+                            }
+                        }
+                        if (b.made == 0) throw new IOException(b.why);
+                        return b;
+                    } finally {
+                        for (Add k : l) drop(k);
+                    }
                 }, b -> {
                     fill();
                     if (b.made == 1 && l.size() == 1) StickerSheet.made(this, p, b.last, b.note, () -> {
                     }, null);
                     else Snack.show(this, b.made + (b.made == 1 ? " sticker" : " stickers") + " added" + (b.bad > 0 ? ", " + b.bad + " couldn't be read" : "") + (b.over > 0 ? ". The pack is full, so " + b.over + " were left out." : ""));
-                }));
+                })).onCancel(() -> {
+            for (Add k : l) drop(k);
+        });
     }
 
     private void files(List<Uri> l) {
@@ -486,7 +594,7 @@ public final class PackActivity extends Activity {
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
             return;
         }
-        MicSheet.show(this, f -> useSound(f, 0, 10, true));
+        MicSheet.show(this, f -> useSound(f, 0, 10, null));
     }
 
     @Override
@@ -498,74 +606,41 @@ public final class PackActivity extends Activity {
 
     /** Copies the file here first, then asks which part. */
     private void soundFrom(Uri u) {
+        Stickers.Sticker k = p.sticker(target);
+        long like = k != null && k.moves ? k.ms * 1000L : 5_000_000;         // as long as the sticker moves
+        Project q = new Project();
+        q.id = "tmp" + Project.newId();
+        q.kind = "audio";
         Work.run(this, "Opening the sound", (progress, stop) -> {
-            File f = new File(getCacheDir(), "snd-" + Project.newId());
-            try (java.io.InputStream in = getContentResolver().openInputStream(u); java.io.OutputStream os = new java.io.FileOutputStream(f)) {
-                if (in == null) throw new IOException("The file can't be opened.");
-                byte[] b = new byte[1 << 17];
-                int k;
-                while ((k = in.read(b)) > 0) {
-                    if (stop.getAsBoolean()) throw new Exporter.Stopped();
-                    os.write(b, 0, k);
-                }
+            try {
+                Projects.Media m = Projects.bring(this, q.id, u, StickerFiles.nameOf(this, u), progress, stop);
+                if (!m.sound) throw new IOException("There's no sound in this file.");
+                Project.Sound s = new Project.Sound();
+                s.path = m.path;
+                s.name = m.name;
+                s.srcDur = s.out = m.dur;
+                q.sounds.add(s);
+                return m.name;
+            } catch (Exception e) {
+                Projects.delete(this, q.id);
+                throw e;
             }
-            EditEngine.MediaInfo i = EditEngine.probe(this, f.getPath());
-            if (!i.hasAudio) {
-                Storage.deleteTree(f);
-                throw new IOException("There's no sound in this file.");
-            }
-            return new Object[]{f, i.duration == null ? 10.0 : i.duration};
-        }, r -> {
-            File f = (File) r[0];
-            double all = (Double) r[1];
-            if (all <= 3) {
-                useSound(f, 0, all, true);
-                return;
-            }
-            double[] t = {0, Math.min(5, all)};
-            Sheet s = new Sheet(this).title("Which part?").message("Ten seconds at most. Short sounds work best.");
-            LinearLayout box = Ui.column(this);
-            Form g = new Form(this, box, () -> {
-            });
-            g.slider("Starts at", 0, all - .3, .1, " s", 0, false, () -> Form.fmt(t[0], false), x -> t[0] = EditEngine.num(x, 0));
-            g.slider("Length", .3, Math.min(10, all), .1, " s", t[1], false, () -> Form.fmt(t[1], false), x -> t[1] = EditEngine.num(x, 5));
-            s.body.addView(box);
-            Btn hear = s.button("Listen", R.drawable.ic_play, Btn.TONAL, null);
-            hear.setOnClickListener(v -> part(f, t[0], Math.min(t[1], all - t[0])));
-            s.button("Use this part", 0, Btn.PRIMARY, () -> {
-                StickerSheet.hush();
-                useSound(f, t[0], Math.min(t[1], all - t[0]), true);
-            });
-            s.onCancel(() -> {
-                StickerSheet.hush();
-                Storage.deleteTree(f);
-            });
-            s.show();
+        }, name -> {
+            File f = new File(q.sounds.get(0).path);
+            if (q.total() <= 1_000_000) useSound(f, 0, q.total() / 1e6, q.id);
+            else PartDialog.show(this, q, name, 0, like, "Use this part", (start, len, x) -> useSound(f, start / 1e6, len / 1e6, q.id), () -> Projects.delete(this, q.id));
         });
     }
 
-    /** Plays just the chosen part, exactly as it will sound. */
-    private void part(File f, double start, double len) {
-        new Thread(() -> {
-            try {
-                File o = StickerMaker.opus(this, f.getPath(), start, len, () -> false);
-                runOnUiThread(() -> {
-                    StickerSheet.play(this, o);
-                    page.postDelayed(() -> Storage.deleteTree(o), 12_000);
-                });
-            } catch (IOException e) {
-                runOnUiThread(() -> Snack.show(this, "This part can't be played"));
-            }
-        }).start();
-    }
-
-    private void useSound(File f, double start, double len, boolean drop) {
+    /** project = the working copy the file is in, or null when it's a file of its own. */
+    private void useSound(File f, double start, double len, String project) {
         String id = target;
         Work.run(this, "Adding the sound", (progress, stop) -> {
             try {
                 return StickerMaker.opus(this, f.getPath(), start, len, stop);
             } finally {
-                if (drop) Storage.deleteTree(f);
+                if (project != null) Projects.delete(this, project);
+                else Storage.deleteTree(f);
             }
         }, o -> {
             Stickers.Sticker k = p.sticker(id);

@@ -39,6 +39,8 @@ final class Stickers {
         final List<String> emoji = new ArrayList<>(Collections.singletonList("🙂"));
         boolean moves;
         int bytes, ms;
+        /** Where in the project it starts, in microseconds. */
+        long at;
     }
 
     static final class Pack {
@@ -172,6 +174,7 @@ final class Stickers {
             k.moves = q.optBoolean("moves");
             k.bytes = q.optInt("bytes");
             k.ms = q.optInt("ms");
+            k.at = q.optLong("at");
             JSONArray e = q.optJSONArray("emoji");
             if (e != null && e.length() > 0) {
                 k.emoji.clear();
@@ -185,7 +188,7 @@ final class Stickers {
     static String json(Pack p) throws JSONException {
         JSONArray a = new JSONArray();
         for (Sticker s : p.stickers) a.put(new JSONObject().put("id", s.id).put("file", s.file).put("sound", s.sound).put("text", s.text).put("project", s.project).put("moves", s.moves)
-                .put("bytes", s.bytes).put("ms", s.ms).put("emoji", new JSONArray(s.emoji)));
+                .put("bytes", s.bytes).put("ms", s.ms).put("at", s.at).put("emoji", new JSONArray(s.emoji)));
         return new JSONObject().put("id", p.id).put("name", p.name).put("author", p.author).put("version", p.version).put("updated", p.updated).put("icon", p.icon).put("stickers", a).toString();
     }
 

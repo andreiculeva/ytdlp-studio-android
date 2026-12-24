@@ -10,6 +10,10 @@ public final class StudioApp extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        java.io.File[] left = Projects.root(this).listFiles((d, n) -> n.startsWith("tmp"));        // working copies from a run that was cut short
+        if (left != null && left.length > 0) new Thread(() -> {
+            for (java.io.File f : left) Storage.deleteTree(f);
+        }).start();
         Thread.UncaughtExceptionHandler old = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((t, e) -> {        // kept on the phone and offered on the next start
             try (java.io.PrintWriter w = new java.io.PrintWriter(crashFile(this), "UTF-8")) {

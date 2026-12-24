@@ -9,6 +9,8 @@ png("media/half.png", 400, 200, lambda x, y: (0, 90, 255, 255 if x >= 200 else 0
 H = ["-pix_fmt", "yuv420p", "-c:v", "libx264", "-c:a", "aac", "-shortest"]
 ff("-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30:d=4", *tone(500, 4), *H, "media/clip.mp4")
 ff("-f", "lavfi", "-i", "mandelbrot=s=1080x1080:r=30", "-t", "14", *tone(700, 14), *H, "media/busy.mp4")
+ff("-f", "lavfi", "-i", "color=red:s=640x360:r=30:d=40", "-f", "lavfi", "-i", "aevalsrc='.4*sin(2*PI*(400+100*floor(t/5))*t)':s=44100:d=40",
+   "-vf", "hue=H='2*PI*floor(t/5)/8',drawbox=x='mod(t*60,600)':y=300:w=40:h=40:c=white:t=fill", *H, "media/parts.mp4")          # another colour and tone every five seconds
 ff(*tone(900, 12), "-ac", "2", "-b:a", "192k", "media/song.mp3")
 g = []
 for i in range(10):                                              # a red ball crossing nothing
@@ -172,6 +174,124 @@ for k in range(im.n_frames):
 check(f"the GIF moves and stays see-through {xs}", xs == sorted(xs) and xs[-1] - xs[0] > 150 and clean and im.convert("RGBA").getpixel((5, 5))[3] == 0)
 check("a ready-made sticker isn't squeezed again", s[5]["moves"] and s[5]["bytes"] <= os.path.getsize("media/ready.webp") + 64)
 
+# ───────────────────────────────────────────── which part of a longer video?
+def secs(t):
+    m, s = t.split(":")
+    return int(m) * 60 + float(s)
+
+
+def part():
+    """The chosen start and length, as shown."""
+    ts = [t for t, _, _ in nodes()]
+    s, l = [t for t in ts if re.match(r"^\d+:\d\d\.\d$", t)], [t for t in ts if re.match(r"^\d+\.\d s$", t)]
+    return (secs(s[0]), float(l[0].split()[0])) if s and l else (None, None)
+
+
+def swipe(x0, y0, x1, y1, ms=900):
+    adb("shell", "input", "swipe", *[str(int(v)) for v in (x0, y0, x1, y1, ms)])
+    time.sleep(1.5)
+
+
+def picture():
+    return Image.open(io.BytesIO(adb("exec-out", "screencap", "-p", binary=True))).convert("RGB")
+
+
+def moved(area, wait=1.2):
+    a = picture().crop(area)
+    time.sleep(wait)
+    return a.tobytes() != picture().crop(area).tobytes()
+
+
+def temps():
+    return [x for x in adb("shell", "ls", f"{BASE}/no_backup/projects").split() if x.startswith("tmp")]
+
+
+time.sleep(4)
+open_pack(P, "parts.mp4")
+check("asks which part of a video", find(r"^Which part\?$", 40))
+time.sleep(4)
+shot("part")
+check(f"ten seconds from the start to begin with {part()}", part() == (0.0, 10.0))
+v = box("Part to use")
+stage = box("Pause")
+area = (stage[0] + 20, stage[1] + 20, stage[2] - 20, stage[3] - 20)
+check("it plays", moved(area))
+time.sleep(11)
+check("and starts over at the end", moved(area) and box("Pause"))
+tap(r"^Pause$")
+check("tap to pause", box("Play") and not moved(area))
+shot("part_paused")
+tap(r"^Play$")
+touch((v[0] + v[2]) / 2, v[3] - 33 * D)                         # the small strip of the whole video
+s0, l0 = part()
+check(f"jumps along the whole video {s0}", 13.5 <= s0 <= 16.5 and l0 == 10)
+mid = v[1] + 40 * D
+cx = (v[0] + v[2]) / 2
+swipe(cx, mid, cx - 80 * D, mid)
+s1, l1 = part()
+check(f"dragging the strip moves on {s0} to {s1}", s1 > s0 + 1 and l1 == 10)
+swipe(v[2] - 27 * D, mid, v[2] - 27 * D - 90 * D, mid)
+s2, l2 = part()
+check(f"the right end makes it shorter {s2} {l2}", s2 == s1 and 5 < l2 < 9.5)
+time.sleep(1)
+shot("part_shorter")
+half = l2 / 10 * (v[2] - v[0] - 68 * D) / 2                     # the part is in the middle again
+swipe(cx - half - 7 * D, mid, cx - half - 7 * D + 40 * D, mid)
+s3, l3 = part()
+check(f"the left end moves the start only {s3} {l3}", s3 > s2 + .5 and abs(s3 + l3 - s2 - l2) < .15)
+for _ in range(3):
+    tap(r"^Start later$")
+b = box("Longer")
+swipe((b[0] + b[2]) / 2, (b[1] + b[3]) / 2, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2, 5000)
+s4, l4 = part()
+check(f"steps, and never over ten seconds {s4} {l4}", abs(s4 - s3 - .3) < .11 and l4 == 10)
+adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
+adb("shell", "settings", "put", "system", "user_rotation", "1")
+time.sleep(4)
+shot("part_sideways")
+adb("shell", "settings", "put", "system", "user_rotation", "0")
+time.sleep(4)
+check("turning the phone keeps the choice", part() == (s4, l4))
+shot("part_chosen")
+tap(r"^Use this part$")
+check("then the look", find(r"^Shape$", 15) and find(r"^Keep the sound$", 3))
+shot("part_options")
+n0 = len(pack(P)["stickers"])
+tap(r"^Make sticker$")
+check("made from the part", wait_for(n0 + 1, P) and find(r"^Sticker ready$", 20))
+shot("part_ready")
+s = pack(P)["stickers"][-1]
+im = Image.open(io.BytesIO(asset(P, s["file"]))).convert("RGBA")
+got = im.getpixel((256, 200))[:3]
+want = pixel("media/parts.mp4", s4 + .05, .5, .3)
+check(f"ten full seconds, {s['ms']} ms, {s['bytes'] // 1024} KB", s["ms"] == 10000)
+check(f"starts with the right picture {got} {want}", near(got, want, 30))
+open("out/w.opus", "wb").write(asset(P, s["sound"]))
+hz, tell = [], []
+for t in (.3, 9.2):
+    if int((s4 + t) / 5) == int((s4 + t + .3) / 5):
+        hz.append(round(pitch("out/w.opus", t, .3)))
+        tell.append(400 + 100 * int((s4 + t) / 5))
+check(f"and the right sound {hz} {tell}, {probe('out/w.opus')['dur']} s", hz and all(abs(a - b) < 15 for a, b in zip(hz, tell)) and 9.8 <= probe("out/w.opus")["dur"] <= 10)
+check(f"WhatsApp's rules, with ten seconds: {valid(P, True)}", valid(P, True) == "ok")
+check("no working copies left", not temps())
+tap(r"^Open the pack$")
+time.sleep(1)
+open_pack(P, "parts.mp4", "busy.mp4", "clip.mp4")
+check("several long videos: one after the other", find(r"^1 of 2: parts", 60))
+shot("part_several")
+tap(r"^Next$")
+check("the second one", find(r"^2 of 2: busy", 20) and find(r"^Use this part$", 3))
+back()
+time.sleep(2)
+check("cancelling leaves nothing behind", not temps() and len(pack(P)["stickers"]) == n0 + 1)
+b = find(rf"^Sticker {n0 + 1}, with sound$", 8)                  # away again, the rest counts on six
+touch((b[1][0] + b[1][2]) / 2, (b[1][1] + b[1][3]) / 2)
+swipe_up(.85, .5)
+tap(r"^Delete$")
+time.sleep(6)
+check("back to six", len(pack(P)["stickers"]) == 6)
+
 # ───────────────────────────────────────────── one sticker's options
 b = find(r"^Sticker 4, with sound$", 8)
 check("sound is marked", b)
@@ -209,7 +329,10 @@ adb("shell", "am", "start", "-n", f"{PKG}/.StudioActivity", "--es", "kind", "vid
 find(r"^0:1[45]\.\d$", 60)
 time.sleep(2)
 shot("studio")
-check("the editor makes stickers", tap(r"^Sticker$") and find(r"^Shape$", 15))
+check("the editor asks for the part too", tap(r"^Sticker$") and find(r"^Which part\?$", 15))
+time.sleep(3)
+shot("studio_part")
+check("the editor makes stickers", tap(r"^Use this part$") and find(r"^Shape$", 15))
 shot("options")
 tap(r"^Circle$")
 tap(r"^White edge$")
@@ -225,7 +348,7 @@ im = Image.open(io.BytesIO(d))
 im.seek(3)
 q = im.convert("RGBA")
 q.save("shots/zz_circle.png")
-check(f"a busy video fits: {len(d) // 1024} KB, {im.n_frames} pictures, {s['ms']} ms", 250 * 1024 < len(d) <= 500 * 1024 and im.n_frames >= 40 and 5800 <= s["ms"] <= 6100 and s["sound"])
+check(f"a busy video fits: {len(d) // 1024} KB, {im.n_frames} pictures, {s['ms']} ms", 250 * 1024 < len(d) <= 500 * 1024 and im.n_frames >= 40 and s["ms"] == 10000 and s["sound"])
 check(f"circle with a white edge {q.getpixel((3, 3))} {q.getpixel((256, 12))}", q.getpixel((3, 3))[3] == 0 and min(q.getpixel((256, 12))) > 225 and q.getpixel((256, 256))[3] == 255)
 check("back to the pack", tap(r"^Open the pack$") and find(r"^Add sticker$", 10))
 time.sleep(2)
@@ -235,6 +358,8 @@ touch((b[1][0] + b[1][2]) / 2, (b[1][1] + b[1][3]) / 2)
 swipe_up(.85, .5)
 check("can be edited again", tap(r"^Edit again$") and find(r"^0:1[45]\.\d$", 30))
 tap(r"^Sticker$")
+check("the same part as before", find(r"^Which part\?$", 15) and part() == (0.0, 10.0))
+tap(r"^Use this part$")
 find(r"^Make it again$", 15)
 tap(r"^Rounded$")
 n0 = pack(P)["version"]
@@ -339,10 +464,20 @@ time.sleep(2)
 shot("tablet_tab")
 open_pack(P)
 shot("tablet_pack")
+open_pack(P, "parts.mp4")
+find(r"^Which part\?$", 40)
+time.sleep(3)
+shot("tablet_part")
+back()
 adb("shell", "wm", "size", "720x1280")
 time.sleep(4)
 open_pack(P)
 shot("small_pack")
+open_pack(P, "parts.mp4")
+find(r"^Which part\?$", 40)
+time.sleep(3)
+shot("small_part")
+back()
 adb("shell", "wm", "size", "reset")
 adb("shell", "wm", "density", "reset")
 

@@ -25,6 +25,7 @@ Native Android version of the desktop yt-dlp Studio. yt-dlp, Python and FFmpeg r
 
 ### Stickers
 - Make WhatsApp stickers from photos, videos, GIFs, words or whole editor projects, one at a time or many at once
+- Choose which part of a video or song to use, up to WhatsApp's full 10 seconds, on a film strip that plays the part as you go
 - Moving stickers can keep the video's sound (WhatsApp 2.26.48.10 or newer), or take one from a song or a recording
 - Cut out the subject, white edge, square / rounded / circle; each sticker is packed as sharply as WhatsApp's 500 KB allows
 - Packs: reorder by dragging, emoji, descriptions, pack picture, move or copy between packs, edit again, save and open
